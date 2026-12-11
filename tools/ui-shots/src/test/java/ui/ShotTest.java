@@ -92,12 +92,28 @@ public class ShotTest {
         return (Dialog) om.get(null);
     }
 
-    private static void shootSheet(Dialog d, String name) throws Exception {
+    /** Весь экран ровно как на телефоне: окно диалога в размер дисплея (ловит растянутые элементы). */
+    private static void screen(Dialog d, String name) throws Exception {
         View sheet = d.getWindow().getDecorView().findViewWithTag("dcr_sheet");
+        sheet.animate().cancel();
         sheet.setTranslationY(0);
         sheet.setVisibility(View.VISIBLE);
+        View root = (View) sheet.getParent();
+        android.util.DisplayMetrics dm = root.getResources().getDisplayMetrics();
+        root.measure(View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, dm.widthPixels, dm.heightPixels);
+        Bitmap b = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.drawColor(0xFF313338);
+        root.draw(c);
+        savePng(b, name);
+    }
+
+    private static void shootSheet(Dialog d, String name) throws Exception {
+        screen(d, name);
+        View sheet = d.getWindow().getDecorView().findViewWithTag("dcr_sheet");
         int w = sheet.getResources().getDisplayMetrics().widthPixels;
-        shot(sheet, name, w, 0xFF000000, 0);
         // всё содержимое вкладки целиком (без ограничения высоты прокрутки)
         ViewGroup scroll = (ViewGroup) sheet.getClass().getClassLoader()
                 .loadClass("com.dcr.hook.DcrSheet$DragScroll").cast(findScroll(sheet));
@@ -123,6 +139,51 @@ public class ShotTest {
         return null;
     }
 
+    private static Object call(String cls, String m, Class<?>[] sig, Object... args) throws Exception {
+        Method mm = Class.forName(cls).getDeclaredMethod(m, sig);
+        mm.setAccessible(true);
+        return mm.invoke(null, args);
+    }
+
+    /** Подсовываем gateway-события, как будто Discord подключился: войс, скрытый канал, удалённые/изменённые. */
+    private static void fakeGateway(Activity a) throws Exception {
+        String gw = "com.dcr.hook.DcrGateway";
+        call(gw, "init", new Class<?>[]{Context.class}, a);
+        Class<?>[] sig = {Object.class, double.class, String.class};
+        String me = "100", gid = "500";
+        String ready = "{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":{\"user\":{\"id\":\"" + me + "\",\"username\":\"klounnii\"},"
+                + "\"users\":[{\"id\":\"101\",\"username\":\"mrkot\",\"global_name\":\"Кот\"},{\"id\":\"102\",\"username\":\"zxc\",\"global_name\":\"Лёха\"},"
+                + "{\"id\":\"103\",\"username\":\"anya\",\"global_name\":\"Аня\"}],"
+                + "\"guilds\":[{\"id\":\"" + gid + "\",\"name\":\"Наш сервер\",\"owner_id\":\"999\",\"roles\":[{\"id\":\"" + gid + "\",\"permissions\":\"1049600\"}],"
+                + "\"channels\":[{\"id\":\"600\",\"type\":2,\"name\":\"Общий войс\",\"guild_id\":\"" + gid + "\"},"
+                + "{\"id\":\"601\",\"type\":0,\"name\":\"админка\",\"topic\":\"только для своих\",\"permission_overwrites\":[{\"id\":\"" + gid + "\",\"type\":0,\"allow\":\"0\",\"deny\":\"1024\"}]},"
+                + "{\"id\":\"602\",\"type\":2,\"name\":\"Приват\",\"permission_overwrites\":[{\"id\":\"" + gid + "\",\"type\":0,\"allow\":\"0\",\"deny\":\"1024\"}]},"
+                + "{\"id\":\"603\",\"type\":0,\"name\":\"чат\"}],"
+                + "\"voice_states\":[{\"user_id\":\"" + me + "\",\"channel_id\":\"600\",\"self_mute\":false},"
+                + "{\"user_id\":\"101\",\"channel_id\":\"600\",\"self_mute\":true},{\"user_id\":\"102\",\"channel_id\":\"600\",\"self_stream\":true},"
+                + "{\"user_id\":\"103\",\"channel_id\":\"602\"}]}],"
+                + "\"merged_members\":[[{\"user_id\":\"" + me + "\",\"roles\":[]}]],"
+                + "\"presences\":[{\"user\":{\"id\":\"101\"},\"client_status\":{\"desktop\":\"online\"}},"
+                + "{\"user\":{\"id\":\"102\"},\"client_status\":{\"mobile\":\"online\"}},{\"user\":{\"id\":\"103\"},\"client_status\":{\"web\":\"online\"}}]}}";
+        call(gw, "onIncoming", sig, null, 1.0, ready);
+        String au = "\"author\":{\"id\":\"101\",\"username\":\"mrkot\",\"global_name\":\"Кот\"}";
+        call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_CREATE\",\"op\":0,\"d\":{\"id\":\"700\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"завтра в 8 заходим\"}}");
+        call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_UPDATE\",\"op\":0,\"d\":{\"id\":\"700\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"завтра в 9 заходим\",\"edited_timestamp\":\"2026-12-11T10:00:00Z\"}}");
+        call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_CREATE\",\"op\":0,\"d\":{\"id\":\"701\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"ой это не сюда\"}}");
+        call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_DELETE\",\"op\":0,\"d\":{\"id\":\"701\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"}}");
+        Thread.sleep(1500);
+        idle(1000);
+    }
+
+    private static void shootLatest(String name, String cls, String method, Activity a) throws Exception {
+        call(cls, method, new Class<?>[]{Activity.class}, a);
+        idle(1500);
+        Dialog d = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        shootSheet(d, name);
+        d.dismiss();
+        idle(500);
+    }
+
     @Test
     public void shots() throws Exception {
         Activity a = Robolectric.buildActivity(Activity.class).setup().get();
@@ -134,10 +195,24 @@ public class ShotTest {
             idle(500);
         }
         simulateCall(true);
+        try {
+            fakeGateway(a);
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
         Dialog d = openSheet(a, 0);
         shootSheet(d, "1_record_in_call");
         d.dismiss();
         idle(500);
+        d = openSheet(a, 3);
+        shootSheet(d, "4_more_connected");
+        d.dismiss();
+        idle(500);
+        String sc = "com.dcr.hook.DcrScreens";
+        shootLatest("8_messages", sc, "showMessageLog", a);
+        shootLatest("9_hidden", sc, "showHidden", a);
+        shootLatest("10_activity", sc, "showActivity", a);
+        shootLatest("11_diagnostics", sc, "showDiagnostics", a);
 
         // шторка «Сохранено»
         Class<?> itemCl = Class.forName("com.dcr.hook.DcrRecordingStore$Item");

@@ -91,6 +91,7 @@ public final class DcrOverlay {
         DcrPrefs.init(app);
         DcrRecorderEngine.get().init(app);
         DcrVoiceWindow.init(app);
+        DcrGateway.init(app);
         DcrLog.i("overlay initialized for " + app.getPackageName());
     }
 

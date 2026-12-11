@@ -34,13 +34,19 @@ final class DcrPrefs {
         if (sp != null) sp.edit().putInt(k, v).apply();
     }
 
+    static boolean bool(String k, boolean def) { return getBool(k, def); }
+    static void putBool(String k, boolean v) { put(k, v); }
+    static String string(String k, String def) { return sp == null ? def : sp.getString(k, def); }
+    static void putString(String k, String v) { if (sp != null) sp.edit().putString(k, v).apply(); }
+    static long longVal(String k, long def) { return sp == null ? def : sp.getLong(k, def); }
+    static void putLong(String k, long v) { if (sp != null) sp.edit().putLong(k, v).apply(); }
+
     static boolean replayEnabled() { return getBool("replay_enabled", true); }
     static void setReplayEnabled(boolean v) { put("replay_enabled", v); }
 
     static int replayMinutes() {
         int m = getInt("replay_minutes", 5);
-        for (int s : REPLAY_STEPS) if (s == m) return m;
-        return 5;
+        return m >= 1 && m <= 45 ? m : 5;
     }
     static void setReplayMinutes(int v) { put("replay_minutes", v); }
 
@@ -49,6 +55,9 @@ final class DcrPrefs {
 
     static boolean includeMic() { return getBool("include_mic", true); }
     static void setIncludeMic(boolean v) { put("include_mic", v); }
+
+    static boolean noiseGate() { return getBool("noise_gate", true); }
+    static void setNoiseGate(boolean v) { put("noise_gate", v); }
 
     static void saveFxPreset(int p) { put("fx_preset", p); }
     static void saveSoundpad(boolean replace, boolean monitor) {

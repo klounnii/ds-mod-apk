@@ -79,6 +79,8 @@ final class DcrRecorderEngine {
     private volatile long startElapsedMs;
     private volatile String activeFileName;
     volatile boolean includeMicrophone = true;
+    volatile boolean noiseGateOn = true;
+    private final com.dcr.core.DcrNoiseGate noiseGate = new com.dcr.core.DcrNoiseGate(DcrPcm.TARGET_SAMPLE_RATE);
     private File currentFile;
     private final DcrWavWriter wav = new DcrWavWriter();
     private long wavTicks;
@@ -231,6 +233,7 @@ final class DcrRecorderEngine {
             if (app != null) return;
             app = ctx.getApplicationContext();
             includeMicrophone = DcrPrefs.includeMic();
+            noiseGateOn = DcrPrefs.noiseGate();
             cleanupReplayDir();
             worker.post(tick);
         });
@@ -337,6 +340,7 @@ final class DcrRecorderEngine {
             int samples = frames * DcrPcm.TARGET_CHANNELS;
             int nR = r.read(remoteBuf, 0, samples);
             int nM = m.read(micBuf, 0, samples);
+            if (nM > 0 && noiseGateOn) noiseGate.processStereo(micBuf, 0, nM / DcrPcm.TARGET_CHANNELS);
             DcrPcm.mix(remoteBuf, nR, micBuf, nM, includeMicrophone, mixedBuf, samples);
             if (mode == MODE_VOICE) wav.writeSamples(mixedBuf, 0, samples);
             if (sessionActive) aacFifo.write(mixedBuf, 0, samples);

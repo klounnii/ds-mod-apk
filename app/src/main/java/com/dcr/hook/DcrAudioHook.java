@@ -79,6 +79,7 @@ public final class DcrAudioHook {
     private static volatile boolean spPlaying;
     private static volatile boolean spReplaceMic;
     private static volatile boolean spLocalMonitor = true;
+    private static volatile String spName;
 
     /* ------------------- выбор «основного» трека/рекордера ------------------- */
 
@@ -582,16 +583,53 @@ public final class DcrAudioHook {
         return spPlaying;
     }
 
+    /** Имя файла, который сейчас играет, или null. */
+    public static String soundpadName() {
+        return spPlaying ? spName : null;
+    }
+
+    /**
+     * Выравнивание громкости как в iOS: тихие звуки поднимаются до целевого RMS (до ×32),
+     * пики мягко ограничиваются, чтобы не хрипело.
+     */
+    static void normalize(float[] x) {
+        double sum = 0;
+        int n = x.length;
+        float peak = 0;
+        for (float v : x) {
+            sum += v * v;
+            float a = Math.abs(v);
+            if (a > peak) peak = a;
+        }
+        if (n == 0 || peak <= 1e-6f) return;
+        float rms = (float) Math.sqrt(sum / n);
+        float gain = 0.18f / Math.max(rms, 1e-6f);
+        if (gain > 32f) gain = 32f;
+        if (gain < 1f && peak * gain < 0.5f) gain = 1f;
+        for (int i = 0; i < n; i++) {
+            float v = x[i] * gain;
+            float a = Math.abs(v);
+            if (a > 0.8f) {
+                float over = a - 0.8f;
+                a = 0.8f + 0.2f * (over / (over + 0.2f));
+                v = v < 0 ? -a : a;
+            }
+            x[i] = v;
+        }
+    }
+
     /** Декодирует файл (MP3/WAV/M4A/OGG/...) в 48 кГц моно и запускает его в микрофон. Не вызывать из UI-потока. */
     public static void playSoundpadFile(File file) throws Exception {
         float[] decoded = DcrSoundpadDecoder.decodeToMono48k(file, SOUNDPAD_MAX_FRAMES);
         if (decoded.length == 0) throw new IllegalStateException("Файл не содержит аудио");
+        normalize(decoded);
         spLock.lock();
         try {
             spSamples = decoded;
             spLength = decoded.length;
             spMicPos = 0.0;
             spSpkPos = 0.0;
+            spName = file.getName();
             spPlaying = true;
         } finally {
             spLock.unlock();

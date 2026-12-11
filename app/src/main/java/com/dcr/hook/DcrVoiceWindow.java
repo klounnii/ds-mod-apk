@@ -35,6 +35,10 @@ final class DcrVoiceWindow {
     private static boolean hiddenForThisCall;
     private static boolean wasInCall;
 
+    static boolean isShowing() {
+        return root != null;
+    }
+
     static boolean canDraw(Context c) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c);
     }

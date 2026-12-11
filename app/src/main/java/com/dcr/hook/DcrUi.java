@@ -488,7 +488,11 @@ final class DcrUi {
     static final class IconView extends View {
         static final int LOGO = 1, TARGET = 2, WAVE = 3, NOTE = 4, MORE = 5, RECORD = 6, WINDOW = 7,
                 HISTORY = 8, FOLDER = 9, CLOSE = 10, CHEVRON = 11, DOWNLOAD = 12, PLAY = 13, STOP = 14,
-                PLUS = 15, MIC = 16, TRASH = 17, SHARE = 18, VIDEO = 19, CHECK = 20, LOGS = 21, BACK = 22;
+                PLUS = 15, MIC = 16, TRASH = 17, SHARE = 18, VIDEO = 19, CHECK = 20, LOGS = 21, BACK = 22,
+                STAR = 23, PERSON = 24, FLAME = 25, HARE = 26, CPU = 27, ANTENNA = 28, WAVEPATH = 29, SPEAKER = 30,
+                SPARKLES = 31, FACE = 32, MOON = 33, PHONE = 34, DROP = 35, COLUMNS = 36, MASKS = 37, GAMEPAD = 38,
+                EYE = 39, TRAY = 40, BUBBLE = 41, PULSE = 42, DESKTOP = 43, EYE_SLASH = 44, SWAP = 45, REPEAT = 46,
+                MIC_OFF = 47, DEAF = 48, LIVE = 49, GLOBE = 50, MOBILE = 51, GATE = 52;
 
         private final int icon;
         private int color;
@@ -724,10 +728,335 @@ final class DcrUi {
                     cv.drawLine(s * 0.32f, s * 0.7f, s * 0.54f, s * 0.7f, stroke);
                     break;
                 }
+                case STAR: {
+                    for (int i = 0; i < 10; i++) {
+                        double a = -Math.PI / 2 + i * Math.PI / 5;
+                        float rr = (i % 2 == 0) ? s * 0.46f : s * 0.2f;
+                        float x = s / 2 + (float) Math.cos(a) * rr, y = s * 0.53f + (float) Math.sin(a) * rr;
+                        if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                    }
+                    path.close();
+                    stroke.setStrokeWidth(s * 0.06f);
+                    cv.drawPath(path, fill);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case PERSON: {
+                    cv.drawCircle(s / 2, s * 0.28f, s * 0.18f, fill);
+                    r.set(s * 0.16f, s * 0.52f, s * 0.84f, s * 1.18f);
+                    cv.drawArc(r, 180, 180, true, fill);
+                    break;
+                }
+                case FLAME: {
+                    path.moveTo(s * 0.5f, s * 0.04f);
+                    path.cubicTo(s * 0.62f, s * 0.26f, s * 0.86f, s * 0.4f, s * 0.84f, s * 0.64f);
+                    path.cubicTo(s * 0.82f, s * 0.86f, s * 0.66f, s * 0.96f, s * 0.5f, s * 0.96f);
+                    path.cubicTo(s * 0.32f, s * 0.96f, s * 0.16f, s * 0.84f, s * 0.16f, s * 0.62f);
+                    path.cubicTo(s * 0.16f, s * 0.46f, s * 0.26f, s * 0.36f, s * 0.32f, s * 0.3f);
+                    path.cubicTo(s * 0.34f, s * 0.42f, s * 0.38f, s * 0.48f, s * 0.44f, s * 0.5f);
+                    path.cubicTo(s * 0.42f, s * 0.34f, s * 0.46f, s * 0.18f, s * 0.5f, s * 0.04f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case HARE: {
+                    r.set(s * 0.22f, s * 0.04f, s * 0.42f, s * 0.5f);
+                    cv.drawOval(r, fill);
+                    r.set(s * 0.5f, s * 0.04f, s * 0.7f, s * 0.5f);
+                    cv.drawOval(r, fill);
+                    cv.drawCircle(s * 0.46f, s * 0.6f, s * 0.24f, fill);
+                    r.set(s * 0.3f, s * 0.7f, s * 0.86f, s * 0.98f);
+                    cv.drawOval(r, fill);
+                    break;
+                }
+                case CPU: {
+                    stroke.setStrokeWidth(s * 0.07f);
+                    r.set(s * 0.24f, s * 0.24f, s * 0.76f, s * 0.76f);
+                    cv.drawRoundRect(r, s * 0.08f, s * 0.08f, stroke);
+                    r.set(s * 0.38f, s * 0.38f, s * 0.62f, s * 0.62f);
+                    cv.drawRect(r, fill);
+                    for (int i = 0; i < 3; i++) {
+                        float k = s * (0.34f + i * 0.16f);
+                        cv.drawLine(k, s * 0.06f, k, s * 0.22f, stroke);
+                        cv.drawLine(k, s * 0.78f, k, s * 0.94f, stroke);
+                        cv.drawLine(s * 0.06f, k, s * 0.22f, k, stroke);
+                        cv.drawLine(s * 0.78f, k, s * 0.94f, k, stroke);
+                    }
+                    break;
+                }
+                case ANTENNA: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    cv.drawCircle(s / 2, s * 0.42f, s * 0.08f, fill);
+                    cv.drawLine(s / 2, s * 0.5f, s / 2, s * 0.94f, stroke);
+                    r.set(s * 0.26f, s * 0.18f, s * 0.74f, s * 0.66f);
+                    cv.drawArc(r, 135, 90, false, stroke);
+                    cv.drawArc(r, -45, 90, false, stroke);
+                    r.set(s * 0.08f, s * 0.0f, s * 0.92f, s * 0.84f);
+                    cv.drawArc(r, 140, 80, false, stroke);
+                    cv.drawArc(r, -40, 80, false, stroke);
+                    break;
+                }
+                case WAVEPATH: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    path.moveTo(s * 0.04f, s * 0.5f);
+                    for (int i = 0; i <= 24; i++) {
+                        float x = s * (0.04f + i * 0.0383f);
+                        float env = (float) Math.sin(Math.PI * i / 24.0);
+                        float y = s * (0.5f - 0.36f * env * (float) Math.sin(i * 1.3));
+                        path.lineTo(x, y);
+                    }
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case SPEAKER: {
+                    path.moveTo(s * 0.06f, s * 0.36f);
+                    path.lineTo(s * 0.24f, s * 0.36f);
+                    path.lineTo(s * 0.48f, s * 0.14f);
+                    path.lineTo(s * 0.48f, s * 0.86f);
+                    path.lineTo(s * 0.24f, s * 0.64f);
+                    path.lineTo(s * 0.06f, s * 0.64f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    stroke.setStrokeWidth(s * 0.08f);
+                    r.set(s * 0.36f, s * 0.3f, s * 0.76f, s * 0.7f);
+                    cv.drawArc(r, -50, 100, false, stroke);
+                    r.set(s * 0.3f, s * 0.12f, s * 0.96f, s * 0.88f);
+                    cv.drawArc(r, -50, 100, false, stroke);
+                    break;
+                }
+                case SPARKLES: {
+                    drawSpark(cv, s * 0.42f, s * 0.54f, s * 0.36f);
+                    drawSpark(cv, s * 0.78f, s * 0.22f, s * 0.18f);
+                    drawSpark(cv, s * 0.8f, s * 0.8f, s * 0.13f);
+                    break;
+                }
+                case FACE: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.42f, stroke);
+                    cv.drawCircle(s * 0.36f, s * 0.4f, s * 0.06f, fill);
+                    cv.drawCircle(s * 0.64f, s * 0.4f, s * 0.06f, fill);
+                    r.set(s * 0.3f, s * 0.38f, s * 0.7f, s * 0.72f);
+                    cv.drawArc(r, 25, 130, false, stroke);
+                    break;
+                }
+                case MOON: {
+                    path.addCircle(s * 0.46f, s * 0.54f, s * 0.38f, Path.Direction.CW);
+                    Path cut = new Path();
+                    cut.addCircle(s * 0.66f, s * 0.38f, s * 0.32f, Path.Direction.CW);
+                    path.op(cut, Path.Op.DIFFERENCE);
+                    cv.drawPath(path, fill);
+                    drawSpark(cv, s * 0.8f, s * 0.14f, s * 0.12f);
+                    break;
+                }
+                case PHONE: {
+                    stroke.setStrokeWidth(s * 0.2f);
+                    path.moveTo(s * 0.24f, s * 0.16f);
+                    path.cubicTo(s * 0.12f, s * 0.42f, s * 0.48f, s * 0.86f, s * 0.82f, s * 0.78f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case DROP: {
+                    path.moveTo(s * 0.5f, s * 0.06f);
+                    path.cubicTo(s * 0.64f, s * 0.3f, s * 0.82f, s * 0.46f, s * 0.82f, s * 0.64f);
+                    path.cubicTo(s * 0.82f, s * 0.84f, s * 0.66f, s * 0.96f, s * 0.5f, s * 0.96f);
+                    path.cubicTo(s * 0.34f, s * 0.96f, s * 0.18f, s * 0.84f, s * 0.18f, s * 0.64f);
+                    path.cubicTo(s * 0.18f, s * 0.46f, s * 0.36f, s * 0.3f, s * 0.5f, s * 0.06f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case COLUMNS: {
+                    path.moveTo(s * 0.5f, s * 0.06f);
+                    path.lineTo(s * 0.94f, s * 0.3f);
+                    path.lineTo(s * 0.06f, s * 0.3f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    for (int i = 0; i < 4; i++) {
+                        float x = s * (0.16f + i * 0.22f);
+                        cv.drawRect(x, s * 0.36f, x + s * 0.12f, s * 0.78f, fill);
+                    }
+                    cv.drawRect(s * 0.06f, s * 0.82f, s * 0.94f, s * 0.94f, fill);
+                    break;
+                }
+                case MASKS: {
+                    path.moveTo(s * 0.1f, s * 0.14f);
+                    path.lineTo(s * 0.62f, s * 0.14f);
+                    path.lineTo(s * 0.62f, s * 0.44f);
+                    path.cubicTo(s * 0.62f, s * 0.7f, s * 0.1f, s * 0.7f, s * 0.1f, s * 0.44f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    Path p2 = new Path();
+                    p2.moveTo(s * 0.4f, s * 0.36f);
+                    p2.lineTo(s * 0.92f, s * 0.36f);
+                    p2.lineTo(s * 0.92f, s * 0.66f);
+                    p2.cubicTo(s * 0.92f, s * 0.94f, s * 0.4f, s * 0.94f, s * 0.4f, s * 0.66f);
+                    p2.close();
+                    cv.drawPath(p2, fill);
+                    break;
+                }
+                case GAMEPAD: {
+                    r.set(s * 0.04f, s * 0.26f, s * 0.96f, s * 0.8f);
+                    Paint hole = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    hole.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+                    int sl = cv.saveLayer(0, 0, s, s, null);
+                    cv.drawRoundRect(r, s * 0.26f, s * 0.26f, fill);
+                    cv.drawRect(s * 0.2f, s * 0.48f, s * 0.42f, s * 0.56f, hole);
+                    cv.drawRect(s * 0.27f, s * 0.41f, s * 0.35f, s * 0.63f, hole);
+                    cv.drawCircle(s * 0.66f, s * 0.46f, s * 0.05f, hole);
+                    cv.drawCircle(s * 0.76f, s * 0.58f, s * 0.05f, hole);
+                    cv.restoreToCount(sl);
+                    break;
+                }
+                case EYE:
+                case EYE_SLASH: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    path.moveTo(s * 0.04f, s * 0.5f);
+                    path.cubicTo(s * 0.3f, s * 0.12f, s * 0.7f, s * 0.12f, s * 0.96f, s * 0.5f);
+                    path.cubicTo(s * 0.7f, s * 0.88f, s * 0.3f, s * 0.88f, s * 0.04f, s * 0.5f);
+                    cv.drawPath(path, stroke);
+                    cv.drawCircle(s / 2, s / 2, s * 0.14f, fill);
+                    if (icon == EYE_SLASH) cv.drawLine(s * 0.14f, s * 0.12f, s * 0.86f, s * 0.88f, stroke);
+                    break;
+                }
+                case TRAY: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    path.moveTo(s * 0.08f, s * 0.56f);
+                    path.lineTo(s * 0.3f, s * 0.56f);
+                    path.lineTo(s * 0.36f, s * 0.68f);
+                    path.lineTo(s * 0.64f, s * 0.68f);
+                    path.lineTo(s * 0.7f, s * 0.56f);
+                    path.lineTo(s * 0.92f, s * 0.56f);
+                    path.lineTo(s * 0.92f, s * 0.9f);
+                    path.lineTo(s * 0.08f, s * 0.9f);
+                    path.close();
+                    cv.drawPath(path, stroke);
+                    cv.drawLine(s / 2, s * 0.06f, s / 2, s * 0.46f, stroke);
+                    Path ar = new Path();
+                    ar.moveTo(s * 0.34f, s * 0.32f);
+                    ar.lineTo(s * 0.5f, s * 0.48f);
+                    ar.lineTo(s * 0.66f, s * 0.32f);
+                    cv.drawPath(ar, stroke);
+                    break;
+                }
+                case BUBBLE: {
+                    r.set(s * 0.06f, s * 0.1f, s * 0.94f, s * 0.72f);
+                    cv.drawRoundRect(r, s * 0.18f, s * 0.18f, fill);
+                    path.moveTo(s * 0.22f, s * 0.66f);
+                    path.lineTo(s * 0.2f, s * 0.92f);
+                    path.lineTo(s * 0.44f, s * 0.7f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case PULSE: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    path.moveTo(s * 0.04f, s * 0.54f);
+                    path.lineTo(s * 0.28f, s * 0.54f);
+                    path.lineTo(s * 0.38f, s * 0.24f);
+                    path.lineTo(s * 0.54f, s * 0.82f);
+                    path.lineTo(s * 0.66f, s * 0.44f);
+                    path.lineTo(s * 0.72f, s * 0.54f);
+                    path.lineTo(s * 0.96f, s * 0.54f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case DESKTOP: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    r.set(s * 0.06f, s * 0.12f, s * 0.94f, s * 0.7f);
+                    cv.drawRoundRect(r, s * 0.08f, s * 0.08f, stroke);
+                    cv.drawLine(s / 2, s * 0.7f, s / 2, s * 0.86f, stroke);
+                    cv.drawLine(s * 0.3f, s * 0.88f, s * 0.7f, s * 0.88f, stroke);
+                    break;
+                }
+                case MOBILE: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    r.set(s * 0.26f, s * 0.06f, s * 0.74f, s * 0.94f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, stroke);
+                    cv.drawLine(s * 0.42f, s * 0.8f, s * 0.58f, s * 0.8f, stroke);
+                    break;
+                }
+                case GLOBE: {
+                    stroke.setStrokeWidth(s * 0.07f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.42f, stroke);
+                    r.set(s * 0.32f, s * 0.08f, s * 0.68f, s * 0.92f);
+                    cv.drawOval(r, stroke);
+                    cv.drawLine(s * 0.08f, s / 2, s * 0.92f, s / 2, stroke);
+                    break;
+                }
+                case SWAP: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    cv.drawLine(s * 0.1f, s * 0.32f, s * 0.86f, s * 0.32f, stroke);
+                    cv.drawLine(s * 0.66f, s * 0.14f, s * 0.86f, s * 0.32f, stroke);
+                    cv.drawLine(s * 0.9f, s * 0.68f, s * 0.14f, s * 0.68f, stroke);
+                    cv.drawLine(s * 0.34f, s * 0.86f, s * 0.14f, s * 0.68f, stroke);
+                    break;
+                }
+                case REPEAT: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    r.set(s * 0.12f, s * 0.22f, s * 0.88f, s * 0.78f);
+                    cv.drawArc(r, 200, 250, false, stroke);
+                    path.moveTo(s * 0.04f, s * 0.34f);
+                    path.lineTo(s * 0.14f, s * 0.5f);
+                    path.lineTo(s * 0.3f, s * 0.38f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case MIC_OFF:
+                case DEAF: {
+                    if (icon == MIC_OFF) {
+                        r.set(s * 0.34f, s * 0.06f, s * 0.66f, s * 0.6f);
+                        cv.drawRoundRect(r, s * 0.16f, s * 0.16f, fill);
+                        stroke.setStrokeWidth(s * 0.08f);
+                        r.set(s * 0.2f, s * 0.26f, s * 0.8f, s * 0.74f);
+                        cv.drawArc(r, 0, 180, false, stroke);
+                        cv.drawLine(s * 0.5f, s * 0.74f, s * 0.5f, s * 0.92f, stroke);
+                    } else {
+                        stroke.setStrokeWidth(s * 0.09f);
+                        r.set(s * 0.14f, s * 0.14f, s * 0.86f, s * 0.86f);
+                        cv.drawArc(r, 180, 180, false, stroke);
+                        cv.drawRoundRect(s * 0.1f, s * 0.5f, s * 0.3f, s * 0.86f, s * 0.06f, s * 0.06f, fill);
+                        cv.drawRoundRect(s * 0.7f, s * 0.5f, s * 0.9f, s * 0.86f, s * 0.06f, s * 0.06f, fill);
+                    }
+                    stroke.setStrokeWidth(s * 0.1f);
+                    cv.drawLine(s * 0.1f, s * 0.08f, s * 0.9f, s * 0.92f, stroke);
+                    break;
+                }
+                case LIVE: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.12f, fill);
+                    r.set(s * 0.24f, s * 0.24f, s * 0.76f, s * 0.76f);
+                    cv.drawArc(r, 135, 90, false, stroke);
+                    cv.drawArc(r, -45, 90, false, stroke);
+                    r.set(s * 0.06f, s * 0.06f, s * 0.94f, s * 0.94f);
+                    cv.drawArc(r, 140, 80, false, stroke);
+                    cv.drawArc(r, -40, 80, false, stroke);
+                    break;
+                }
+                case GATE: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    float[] hs = {0.2f, 0.5f, 0.8f, 0.5f, 0.2f};
+                    for (int i = 0; i < hs.length; i++) {
+                        float x = s * (0.12f + i * 0.14f);
+                        cv.drawLine(x, s * (0.42f - hs[i] / 2.6f), x, s * (0.42f + hs[i] / 2.6f), stroke);
+                    }
+                    cv.drawLine(s * 0.6f, s * 0.84f, s * 0.94f, s * 0.84f, stroke);
+                    break;
+                }
                 default:
                     break;
             }
             cv.restore();
+        }
+
+        private void drawSpark(Canvas cv, float cx, float cy, float rr) {
+            Path p = new Path();
+            p.moveTo(cx, cy - rr);
+            p.quadTo(cx, cy, cx + rr, cy);
+            p.quadTo(cx, cy, cx, cy + rr);
+            p.quadTo(cx, cy, cx - rr, cy);
+            p.quadTo(cx, cy, cx, cy - rr);
+            p.close();
+            cv.drawPath(p, fill);
         }
     }
 }
