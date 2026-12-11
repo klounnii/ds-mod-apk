@@ -90,7 +90,7 @@ final class DcrScreens {
     /* ============================ удалённые и изменённые ============================ */
 
     static void showMessageLog(Activity a) {
-        DcrSheet.Frame f = new DcrSheet.Frame(a, iconTile(a, IconView.TRASH, RED), "Удалённые и изменённые",
+        DcrSheet.Frame f = new DcrSheet.Frame(a, iconTile(a, IconView.TRASH, RED), "Удалённые и правки",
                 "сохраняются, пока Discord открыт");
         final int[] kind = {DcrGateway.KIND_DELETED};
         LinearLayout list = vbox(a);
@@ -239,7 +239,7 @@ final class DcrScreens {
                     String sub = ch.topic != null && !ch.topic.isEmpty() ? ch.topic
                             : ch.category != null ? ch.category : null;
                     ListRow r = listRow(a, ch.voice ? IconView.SPEAKER : IconView.BUBBLE, ch.voice ? GREEN : GRAY,
-                            (ch.voice ? "" : "# ") + ch.name, sub, new View(a));
+                            (ch.voice ? "" : "# ") + ch.name, sub, new android.widget.Space(a));
                     if (!ch.voiceUsers.isEmpty()) {
                         r.subtitle.setVisibility(View.VISIBLE);
                         r.subtitle.setText("сейчас: " + TextUtils.join(", ", ch.voiceUsers));

@@ -118,7 +118,7 @@ final class DcrSheet {
             texts.setPadding(tile != null ? dp(c, 12) : dp(c, 4), 0, dp(c, 8), 0);
             TextView t = text(c, title, 20, TEXT, true);
             t.setSingleLine(true);
-            t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             texts.addView(t);
             if (subtitle != null) {
                 TextView s = text(c, subtitle, 13, TEXT2, false);

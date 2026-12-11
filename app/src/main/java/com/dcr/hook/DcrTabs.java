@@ -94,7 +94,7 @@ final class DcrTabs {
         LinearLayout texts = vbox(c);
         texts.setPadding(dp(c, 12), 0, dp(c, 8), 0);
         lr.title = text(c, title, 16, TEXT, true);
-        lr.title.setSingleLine(true);
+        lr.title.setMaxLines(2);
         lr.title.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(lr.title);
         lr.subtitle = text(c, subtitle != null ? subtitle : "", 12, FAINT, false);
@@ -191,9 +191,9 @@ final class DcrTabs {
             DcrAudioHook.Stats st = DcrAudioHook.getStats();
             setStatus(hook, "Хук", st.hooksInstalled ? GREEN : RED);
             boolean r = DcrAudioHook.isRemoteActive();
-            setStatus(voices, r ? "Голоса " + st.lastRemoteSampleRate / 1000 + "к" : "Голоса —", r ? GREEN : YELLOW);
+            setStatus(voices, r ? (st.lastRemoteSampleRate >= 1000 ? "Голоса " + st.lastRemoteSampleRate / 1000 + "к" : "Голоса ✓") : "Голоса —", r ? GREEN : YELLOW);
             boolean m = DcrAudioHook.isMicActive();
-            setStatus(mic, m ? "Микрофон " + st.lastMicSampleRate / 1000 + "к" : "Микрофон —", m ? GREEN : YELLOW);
+            setStatus(mic, m ? (st.lastMicSampleRate >= 1000 ? "Микрофон " + st.lastMicSampleRate / 1000 + "к" : "Микрофон ✓") : "Микрофон —", m ? GREEN : YELLOW);
         });
 
         ListRow rec = wideTile(a, IconView.RECORD, RED, "Записать звонок",
@@ -866,7 +866,7 @@ final class DcrTabs {
         ListRow pc = listRow(a, IconView.DESKTOP, GREEN, "Вход как с ПК",
                 "У тебя значок 🖥 вместо 📱 · после перезапуска Discord", pcSw);
         pcSw.setOnChange(DcrGateway::setSpoofDesktop);
-        ListRow diag = listRow(a, IconView.PULSE, GRAY, "Диагностика", "сборка " + DcrScreens.buildStamp(a), null);
+        ListRow diag = listRow(a, IconView.PULSE, GRAY, "Диагностика", null, null);
         tappable(diag.root, v -> DcrScreens.showDiagnostics(a));
         body.addView(group(a, log.root, hid.root, logOn.root, keep.root, pc.root, diag.root));
         TextView gw = hint(a, DcrGateway.statusText());
