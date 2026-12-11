@@ -52,9 +52,15 @@ final class DcrSheet {
     private static Dialog openMain;
     private static Runnable soundsChanged;
 
+    static final String[] FX_NAME = {"Обычный", "Великан", "Демон", "Бурундук", "Робот", "Рация", "Пещера", "Перегруз"};
+    static final String[] FX_EMOJI = {"🎙", "🗿", "👹", "🐿", "🤖", "📻", "🏔", "🔊"};
     static final String[] FX_DESC = {
-            "обычный голос", "низкий + эхо", "низкий + перегруз", "высокий, гелий",
+            "без эффекта", "низкий бас + эхо", "низкий + перегруз", "высокий, как гелий",
             "металлический", "как по рации", "многократное эхо", "громко, earrape"};
+
+    static String fxName(int p) {
+        return p >= 0 && p < FX_NAME.length ? FX_NAME[p] : DcrVoiceFx.presetNameRu(p);
+    }
 
     /* =============================== каркас шторки =============================== */
 
@@ -453,7 +459,6 @@ final class DcrSheet {
         seg.setClipToPadding(false);
         View thumb = new View(a);
         thumb.setBackground(round(Color.WHITE, dp(a, 12)));
-        thumb.setElevation(dp(a, 2));
         seg.addView(thumb, new FrameLayout.LayoutParams(0, -1));
         LinearLayout segRow = hbox(a);
         segRow.setClipChildren(false);
@@ -655,6 +660,7 @@ final class DcrSheet {
         TextView vTitle = text(a, "", 15, TEXT, true);
         TextView vText = text(a, "", 14, TEXT2, false);
         vText.setLineSpacing(0, 1.15f);
+        vTitle.setPadding(0, 0, 0, dp(a, 8));
         LinearLayout people = vbox(a);
         TextView pRemote = text(a, "", 14, TEXT, false);
         TextView pMe = text(a, "", 14, TEXT, false);
@@ -681,7 +687,7 @@ final class DcrSheet {
                 setStatus(pRemote, "Собеседники — " + (rs ? "говорят" : "тишина"), rs ? GREEN : TEXT3);
                 setStatus(pMe, "Ты — " + (ms ? "говоришь" : "молчишь")
                         + (DcrAudioHook.getVoiceFxPreset() != DcrVoiceFx.PRESET_OFF
-                        ? " · " + DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset()) : ""), ms ? GREEN : TEXT3);
+                        ? " · " + fxName(DcrAudioHook.getVoiceFxPreset()) : ""), ms ? GREEN : TEXT3);
             }
         });
 
@@ -843,7 +849,6 @@ final class DcrSheet {
             else if (avail >= want) label = "Сохранить последние " + DcrPrefs.replayMinutes() + " мин";
             else label = "Сохранить откат · " + mmss(avail);
             setBigButton(save, label, YELLOW, Color.BLACK);
-            save.setAlpha(avail > 0 && !eng.isReplaySaving() ? 1f : 0.6f);
         });
         return card;
     }
@@ -896,19 +901,28 @@ final class DcrSheet {
         for (int p = 0; p < DcrVoiceFx.PRESET_COUNT; p++) {
             if (p % 2 == 0) {
                 rowL = hbox(a);
+                rowL.setBaselineAligned(false);
+                rowL.setGravity(Gravity.NO_GRAVITY);
                 body.addView(rowL, lpMargins(-1, -2, 0, 0, 0, dp(a, 10)));
             }
             LinearLayout cell = vbox(a);
             cell.setPadding(dp(a, 14), dp(a, 14), dp(a, 14), dp(a, 14));
             LinearLayout top = hbox(a);
-            TextView name = text(a, DcrVoiceFx.presetNameRu(p), 15, TEXT, true);
-            top.addView(name, weight(1));
+            TextView emoji = text(a, FX_EMOJI[p], 20, TEXT, false);
+            emoji.setGravity(Gravity.CENTER);
+            emoji.setBackground(round(0xFF26272B, dp(a, 11)));
+            top.addView(emoji, lp(dp(a, 38), dp(a, 38)));
+            top.addView(new View(a), weight(1));
             IconView chk = new IconView(a, IconView.CHECK, BLURPLE);
-            top.addView(chk, lp(dp(a, 16), dp(a, 16)));
+            top.addView(chk, lp(dp(a, 18), dp(a, 18)));
             cell.addView(top);
+            TextView name = text(a, fxName(p), 15, TEXT, true);
+            name.setSingleLine(true);
+            cell.addView(name, lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
             TextView d = text(a, FX_DESC[p], 12.5f, TEXT2, false);
-            d.setPadding(0, dp(a, 6), 0, 0);
-            cell.addView(d);
+            d.setSingleLine(true);
+            d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            cell.addView(d, lpMargins(-1, -2, 0, dp(a, 4), 0, 0));
             final int preset = p;
             onTap(cell, v -> {
                 DcrAudioHook.setVoiceFxPreset(preset);
@@ -916,7 +930,7 @@ final class DcrSheet {
                 DcrOverlay.refreshPills();
                 f.runUpdaters();
             });
-            LinearLayout.LayoutParams lpc = weight(1);
+            LinearLayout.LayoutParams lpc = new LinearLayout.LayoutParams(0, -1, 1f);
             lpc.setMargins(p % 2 == 0 ? 0 : dp(a, 5), 0, p % 2 == 0 ? dp(a, 5) : 0, 0);
             rowL.addView(cell, lpc);
             cells.add(cell);
@@ -926,9 +940,22 @@ final class DcrSheet {
             int cur = DcrAudioHook.getVoiceFxPreset();
             for (int i = 0; i < cells.size(); i++) {
                 boolean on = i == cur;
-                cells.get(i).setBackground(pressable(roundStroke(on ? 0xFF1E2140 : CARD, dp(a, 18),
-                        dp(a, on ? 2 : 1), on ? BLURPLE : CARD_STROKE), dp(a, 18)));
-                checks.get(i).setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                Object was = cells.get(i).getTag();
+                if (was != null && (Boolean) was == on) continue;
+                cells.get(i).setTag(on);
+                cells.get(i).setBackground(roundStroke(on ? 0xFF1E2140 : CARD, dp(a, 18),
+                        dp(a, on ? 2 : 1), on ? BLURPLE : CARD_STROKE));
+                View ck = checks.get(i);
+                if (on) {
+                    ck.setVisibility(View.VISIBLE);
+                    ck.setScaleX(0.4f);
+                    ck.setScaleY(0.4f);
+                    ck.setAlpha(0f);
+                    ck.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(SPRING).start();
+                } else {
+                    ck.animate().cancel();
+                    ck.setVisibility(View.INVISIBLE);
+                }
             }
         });
         LinearLayout note = card(a);
@@ -1048,7 +1075,7 @@ final class DcrSheet {
 
         LinearLayout opts = card(a);
         IosSwitch micSw = toggle(a, eng.includeMicrophone);
-        opts.addView(row(a, tile(a, BLURPLE, IconView.MIC, Color.WHITE, 40), "Мой микрофон в записи",
+        opts.addView(row(a, tile(a, BLURPLE, IconView.MIC, Color.WHITE, 44), "Мой микрофон в записи",
                 "Твой голос попадёт в запись и откат", micSw).root);
         micSw.setOnChange(on -> {
             eng.includeMicrophone = on;
@@ -1058,14 +1085,14 @@ final class DcrSheet {
         div.setBackgroundColor(CARD_STROKE);
         opts.addView(div, lpMargins(-1, dp(a, 1), 0, dp(a, 12), 0, dp(a, 12)));
         IosSwitch repSw = toggle(a, DcrPrefs.replayEnabled());
-        opts.addView(row(a, tile(a, YELLOW, IconView.HISTORY, Color.BLACK, 40), "Откат во время звонка",
+        opts.addView(row(a, tile(a, YELLOW, IconView.HISTORY, Color.BLACK, 44), "Откат во время звонка",
                 "Последние минуты звонка всегда можно сохранить", repSw).root);
         repSw.setOnChange(on -> DcrPrefs.setReplayEnabled(on));
         body.addView(opts, cardLp(a));
 
         // Только звук (WAV).
         LinearLayout wavCard = card(a);
-        Row wav = row(a, tile(a, 0xFF23A55A, IconView.WAVE, Color.WHITE, 40), "Записать только звук",
+        Row wav = row(a, tile(a, 0xFF23A55A, IconView.WAVE, Color.WHITE, 44), "Записать только звук",
                 "WAV без сжатия: все участники + ты", chevron(a));
         wavCard.addView(wav.root);
         wavCard.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
@@ -1097,7 +1124,7 @@ final class DcrSheet {
         body.addView(savedCard(a), cardLp(a));
 
         LinearLayout clr = card(a);
-        clr.addView(row(a, tile(a, 0xFF3A1E20, IconView.TRASH, RED, 40), "Очистить откат",
+        clr.addView(row(a, tile(a, 0xFF3A1E20, IconView.TRASH, RED, 44), "Очистить откат",
                 "Удалить накопленные минуты звонка", null).root);
         clr.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
         onTap(clr, v -> confirm(a, "Очистить откат?", "Накопленные минуты будут удалены",
@@ -1122,7 +1149,7 @@ final class DcrSheet {
                     DcrAudioHook.isMicActive() ? "идёт" : "нет", st.lastMicSampleRate, st.lastMicChannels,
                     DcrAudioHook.isCallActive() ? "да · " + mmss(eng.callSeconds()) : "нет",
                     eng.isReplayRecording() ? "пишется" : "ждёт", mmss(eng.replayAvailableSec()),
-                    DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset())));
+                    fxName(DcrAudioHook.getVoiceFxPreset())));
         });
 
         // Логи.

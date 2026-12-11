@@ -139,6 +139,31 @@ public class ShotTest {
         d.dismiss();
         idle(500);
 
+        // шторка «Сохранено»
+        Class<?> itemCl = Class.forName("com.dcr.hook.DcrRecordingStore$Item");
+        java.lang.reflect.Constructor<?> ctor = itemCl.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object item = ctor.newInstance();
+        for (String[] kv : new String[][]{{"name", "Replay_20261211_143000.mp4"}, {"mime", "video/mp4"}}) {
+            Field fl = itemCl.getDeclaredField(kv[0]);
+            fl.setAccessible(true);
+            fl.set(item, kv[1]);
+        }
+        Field size = itemCl.getDeclaredField("size");
+        size.setAccessible(true);
+        size.setLong(item, 48L * 1024 * 1024);
+        Method saved = Class.forName("com.dcr.hook.DcrSheet").getDeclaredMethod("showSaved", Activity.class, itemCl);
+        saved.setAccessible(true);
+        saved.invoke(null, a, item);
+        idle(1500);
+        Dialog sd = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        View sv = sd.getWindow().getDecorView().findViewWithTag("dcr_sheet");
+        sv.setTranslationY(0);
+        sv.setVisibility(View.VISIBLE);
+        shot(sv, "7_saved", sv.getResources().getDisplayMetrics().widthPixels, 0xFF000000, 0);
+        sd.dismiss();
+        idle(500);
+
         Class<?> ov = Class.forName("com.dcr.hook.DcrOverlay");
         Method pill = ov.getDeclaredMethod("makePillPreview", Context.class, int.class);
         pill.setAccessible(true);
