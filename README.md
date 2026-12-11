@@ -1,0 +1,91 @@
+# DiscordCallRecorder для Android (APK-мод)
+
+Порт iOS-твика [`klounnii/discord`](https://github.com/klounnii/discord) (`DiscordCallRecorder.dylib`) на Android.
+На iOS твик инжектится в `.ipa` как `.dylib`; на Android то же самое делает **Xposed-модуль**, который
+встраивается прямо в Discord APK через **LSPatch** (без root) или подключается через **LSPosed** (root).
+
+## Что умеет (всё то же, что iOS-версия)
+- **Локальная запись войсов (WAV, 48 kHz stereo PCM)** — перехватывает `AudioTrack.write(...)` (звук всех собеседников,
+  который голосовой движок Discord отдаёт на динамик) и `AudioRecord.read(...)` (твой микрофон) и микширует их в реальном времени.
+- **Запись экрана + войс (MP4, H.264 + AAC)** — кадры окна Discord снимаются внутри процесса (`PixelCopy`, 20 fps, до 1280 px),
+  звук звонка подмешивается из тех же хуков. Не нужен системный диалог MediaProjection, а VoIP-звук, который Android
+  запрещает захватывать штатно, попадает в видео.
+- **Войсмод в реальном времени** (эффект на твой микрофон, слышат все в войсе):
+  🗿 Великан · 👹 Демон · 🐿 Бурундук · 🤖 Робот · 📻 Рация · 🏔 Пещера · 🔊 Перегруз (earrape).
+- **Саундпад в микрофон** — импорт MP3 / WAV / M4A / OGG / FLAC, воспроизведение прямо в войс,
+  режимы «подмешивать к голосу» / «заменять микрофон», опция «слышать звук самому».
+- **Плавающая кнопка `● REC` внутри Discord** (перетаскивается) — выбор режима записи, вкл/выкл своего микрофона в записи,
+  войсмод, саундпад, просмотр сохранённых записей и отправка через системное меню «Поделиться» (Telegram, Диск, Nearby Share и т.д.).
+- Записи сохраняются в **`Загрузки/DiscordRecordings`** (видны в приложении «Файлы»).
+
+## Соответствие iOS → Android
+
+| iOS (`klounnii/discord`)                            | Android (этот репозиторий)                                   |
+|-----------------------------------------------------|--------------------------------------------------------------|
+| `DCRCore.c` (кольцевой буфер, ресемплер, микшер, WAV) | `core/DcrRingBuffer`, `core/DcrPcm`, `core/DcrWavWriter`     |
+| `DCRVoiceFX.c` (7 пресетов войсмода)                 | `core/DcrVoiceFx` (тот же DSP: питч-шифтер, биквады, эхо)    |
+| `DCRAudioHook.m` (fishhook на CoreAudio)             | `hook/DcrAudioHook` (Xposed-хуки `AudioTrack` / `AudioRecord`) |
+| `AVAudioFile` + `AVAudioConverter` (саундпад)         | `hook/DcrSoundpadDecoder` (`MediaExtractor` + `MediaCodec`)   |
+| `DCRRecorderEngine.m` (WAV / AVAssetWriter MP4)      | `hook/DcrRecorderEngine` (WAV / `MediaCodec` + `MediaMuxer`)  |
+| `drawViewHierarchyInRect` (кадры UIWindow)           | `PixelCopy` (кадры окна Activity)                             |
+| `DCROverlayUI.m` (кнопка REC, меню, списки)          | `hook/DcrOverlay` (отдельное окно-кнопка, диалоги)            |
+| `Documents/DiscordRecordings` + Share Sheet          | `Загрузки/DiscordRecordings` (MediaStore) + «Поделиться»      |
+| `DCRTweak.m` (constructor)                           | `hook/DcrEntry` (`IXposedHookLoadPackage`)                    |
+| `tests/test_core.c`                                  | `app/src/test/.../DcrCoreTest.java` (JUnit)                   |
+
+## Сборка через GitHub Actions (без Android Studio)
+1. Открой вкладку **Actions** → **Build DiscordCallRecorder module (APK)** → **Run workflow**
+   (также запускается сам при каждом пуше).
+2. Скачай артефакт **`DiscordCallRecorder-module`** → `DiscordCallRecorder-module.apk`.
+
+Локально: `./gradlew :app:testDebugUnitTest :app:assembleRelease` (нужны JDK 17 и Android SDK).
+
+## Установка
+
+### Вариант A — без root: готовый пропатченный Discord (LSPatch через GitHub Actions)
+1. Найди прямую ссылку на Discord APK (одиночный `.apk`, либо `.apks` / `.xapk` / `.apkm` со сплитами).
+2. **Actions** → **Patch Discord APK (LSPatch + module, no root)** → **Run workflow** → вставь ссылку.
+3. Скачай артефакт **`Discord-CallRecorder-patched`**.
+4. Удали оригинальный Discord (подпись другая) и установи пропатченный:
+   - один `.apk` — обычной установкой;
+   - несколько `.apk` (сплиты) — через **SAI** / **Split APKs Installer** (выбрать все файлы сразу).
+
+### Вариант B — без root, на телефоне (LSPatch Manager)
+1. Установи `DiscordCallRecorder-module.apk` и приложение **LSPatch** (manager).
+2. LSPatch → «Применить патч» → выбери установленный Discord → режим **Integrated / Встроить модули** →
+   отметь **Discord Call Recorder + FX** → установи результат (оригинальный Discord удалить).
+   В режиме **Local** модуль можно обновлять без повторного патча.
+
+### Вариант C — root (LSPosed)
+Установи `DiscordCallRecorder-module.apk`, включи модуль в **LSPosed** для `com.discord`, перезапусти Discord.
+
+## Проверка на устройстве
+1. Зайди в любой голосовой канал в Discord.
+2. Нажми на плавающую кнопку `● REC`.
+3. В заголовке меню проверь диагностику:
+   - `Хук: OK (N)` — сколько методов `AudioTrack/AudioRecord` перехвачено;
+   - `Участники: активен (48000 Гц)` (или другая частота);
+   - `Микрофон: активен`.
+4. Нажми **Записать войс (WAV)** или **Записать экран + войс (MP4)**, затем **Остановить и сохранить**.
+
+## Ограничения и советы
+- Модуль работает с Java-аудиотрактом (`AudioTrack` / `AudioRecord`), который голосовой движок Discord (WebRTC)
+  использует по умолчанию. Если в диагностике «Участники: нет» или «Микрофон: нет» во время звонка — в настройках
+  голоса Discord переключи аудиоподсистему на стандартную / отключи **OpenSL ES** (если такая опция есть в твоей версии)
+  и перезайди в войс.
+- Для чистого войсмода отключи шумоподавление **Krisp** в настройках голоса Discord (как и на iOS) —
+  оно может «съедать» эффект.
+- Запись экрана снимает окно Discord; видеопотоки/демонстрации экрана, которые рисуются в отдельной `SurfaceView`,
+  могут оказаться чёрными. Плавающая кнопка и диалоги мода в видео не попадают.
+- Минимальная версия Android — 7.0 (API 24); запись экрана через `PixelCopy` — Android 8.0+,
+  на 7.x используется программная отрисовка окна.
+- Записывай разговоры только с согласия собеседников и в рамках законов своей страны.
+
+## Структура
+```
+app/src/main/java/com/dcr/core/   — чистая Java: кольцевой буфер, PCM/ресемплер/микшер, WAV, войсмод (покрыто тестами)
+app/src/main/java/com/dcr/hook/   — Xposed-часть: хуки аудио, рекордер, хранилище записей, UI, точка входа
+app/src/main/assets/xposed_init   — класс точки входа для LSPosed / LSPatch
+xposed-stubs/                     — compile-only заглушки Xposed API (в APK не попадают)
+.github/workflows/                — сборка модуля и автопатч Discord через LSPatch
+```

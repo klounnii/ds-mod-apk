@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.dcr.callrecorder'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.dcr.callrecorder'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    buildTypes {
+        release {
+            // Xposed загружает классы по имени из assets/xposed_init — минификацию не включаем.
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    // API Xposed — только для компиляции, во время работы его даёт LSPosed / LSPatch.
+    compileOnly project(':xposed-stubs')
+    testImplementation 'junit:junit:4.13.2'
+}

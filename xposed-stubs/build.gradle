@@ -1,0 +1,9 @@
+plugins {
+    id 'java-library'
+}
+
+// Только для компиляции: в APK модуля не попадает (compileOnly), реальные классы даёт LSPosed / LSPatch.
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
