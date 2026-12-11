@@ -3,11 +3,14 @@
 plugins { id 'java' }
 repositories { google(); mavenCentral() }
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
-configurations { androidAll }
+configurations { aar { transitive = false } }
 sourceSets {
     test { java { srcDirs = ['src/test/java', '../../app/src/main/java', '../../xposed-stubs/src/main/java'] } }
 }
 dependencies {
+    // androidx.test:monitor публикуется как .aar — достаём classes.jar (без Android Gradle Plugin)
+    aar 'androidx.test:monitor:1.7.2@aar'
+    testImplementation fileTree(dir: "$buildDir/aars", include: '*.jar')
     testImplementation 'org.robolectric:android-all:14-robolectric-10818077'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
@@ -18,3 +21,18 @@ test {
     testLogging { showStandardStreams = true; exceptionFormat = 'full'; events 'failed', 'passed' }
     maxHeapSize = '3g'
 }
+
+tasks.register('unpackAars') {
+    inputs.files configurations.aar
+    outputs.dir "$buildDir/aars"
+    doLast {
+        configurations.aar.files.each { f ->
+            copy {
+                from(zipTree(f)) { include 'classes.jar' }
+                into "$buildDir/aars"
+                rename { f.name.replace('.aar', '.jar') }
+            }
+        }
+    }
+}
+compileTestJava.dependsOn 'unpackAars'
