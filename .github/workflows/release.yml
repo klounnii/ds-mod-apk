@@ -1,0 +1,141 @@
+name: Build ready Discord APK (release)
+
+# Собирает ГОТОВЫЙ Discord со встроенным модулем и выкладывает его в Releases:
+# скачал один .apk -> установил -> всё работает (root не нужен).
+on:
+  push:
+    branches: [ main, 'claude/**' ]
+    paths-ignore: [ 'README.md' ]
+  workflow_dispatch:
+    inputs:
+      discord_apk_url:
+        description: 'Необязательно: своя прямая ссылка на Discord (.apk / .apks / .xapk / .apkm). Пусто = последняя версия автоматически'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build module
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          mkdir -p dist work
+          cp app/build/outputs/apk/release/app-release.apk work/module.apk
+
+      - name: Download tools (LSPatch, APKEditor)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pick() {
+            gh api "repos/$1/releases?per_page=15" \
+              --jq "[.[] | .assets[] | select(.name | test(\"$2\"))][0].browser_download_url // empty"
+          }
+          lsp="$(pick JingMatrix/LSPatch '\\.jar$' || true)"
+          [ -z "$lsp" ] && lsp="$(pick LSPosed/LSPatch '\\.jar$' || true)"
+          ape="$(pick REAndroid/APKEditor '\\.jar$' || true)"
+          echo "LSPatch:   $lsp"
+          echo "APKEditor: $ape"
+          [ -n "$lsp" ] && [ -n "$ape" ]
+          curl -fsSL --retry 3 "$lsp" -o work/lspatch.jar
+          curl -fsSL --retry 3 "$ape" -o work/apkeditor.jar
+
+      - name: Download Discord
+        env:
+          APK_URL: ${{ inputs.discord_apk_url }}
+        run: |
+          cd work
+          UA="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+          ok=""
+          for url in "$APK_URL" \
+                     "https://d.apkpure.com/b/XAPK/com.discord?version=latest" \
+                     "https://d.apkpure.com/b/APK/com.discord?version=latest" \
+                     "https://d.apkpure.net/b/XAPK/com.discord?version=latest" \
+                     "https://d.apkpure.net/b/APK/com.discord?version=latest"; do
+            [ -z "$url" ] && continue
+            echo "Trying: $url"
+            rm -f discord.bin
+            if curl -fL --retry 3 --max-time 900 -A "$UA" "$url" -o discord.bin \
+               && unzip -tq discord.bin >/dev/null 2>&1; then
+              ok="$url"; break
+            fi
+            echo "  -> failed or not a zip"
+          done
+          [ -n "$ok" ] || { echo "Не удалось скачать Discord ни с одного источника"; exit 1; }
+          ls -la discord.bin
+          unzip -l discord.bin | head -40
+
+      - name: Merge splits into one installable APK
+        run: |
+          cd work
+          if unzip -l discord.bin | grep -qE '[[:space:]]AndroidManifest\.xml$'; then
+            cp discord.bin discord.apk
+          else
+            mkdir -p splits
+            unzip -o -j discord.bin '*.apk' -d splits/
+            ls -la splits
+            if [ "$(ls splits/*.apk | wc -l)" -eq 1 ]; then
+              cp splits/*.apk discord.apk
+            else
+              java -jar apkeditor.jar m -i splits -o discord.apk
+            fi
+          fi
+          ls -la discord.apk
+
+      - name: Embed module with LSPatch
+        run: |
+          cd work
+          mkdir -p out
+          java -jar lspatch.jar discord.apk -m module.apk -l 2 -o out -f
+          ls -la out
+          VER="$(unzip -p discord.bin manifest.json 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("version_name",""))' 2>/dev/null || true)"
+          [ -z "$VER" ] && VER="latest"
+          echo "DISCORD_VERSION=$VER" >> "$GITHUB_ENV"
+          cp out/*.apk "../dist/Discord-CallRecorder-${VER}.apk"
+          cp module.apk ../dist/DiscordCallRecorder-module.apk
+          ls -la ../dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          cat > notes.md <<NOTES
+          ## Discord ${DISCORD_VERSION} + Call Recorder + FX (без root)
+
+          **Как установить:**
+          1. Удали обычный Discord (у мода другая подпись — поверх не встанет).
+          2. Скачай \`Discord-CallRecorder-${DISCORD_VERSION}.apk\` ниже и установи.
+          3. Зайди в аккаунт, зайди в войс — нажми плавающую кнопку **● REC**.
+
+          Внутри: запись войса (WAV), запись экрана + войса (MP4), войсмод (7 эффектов), саундпад в микрофон.
+          Записи сохраняются в «Загрузки/DiscordRecordings».
+
+          \`DiscordCallRecorder-module.apk\` — только модуль, для LSPosed / LSPatch Manager (обычным людям не нужен).
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create latest dist/*.apk \
+            --target "$GITHUB_SHA" \
+            --title "Discord ${DISCORD_VERSION} + Call Recorder (готовый APK)" \
+            --notes-file notes.md \
+            --latest
