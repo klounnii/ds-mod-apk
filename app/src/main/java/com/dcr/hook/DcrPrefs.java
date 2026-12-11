@@ -1,0 +1,58 @@
+package com.dcr.hook;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Настройки мода (сохраняются между запусками Discord). */
+final class DcrPrefs {
+    static final int[] REPLAY_STEPS = {1, 5, 10, 15, 30, 45};
+
+    private static SharedPreferences sp;
+
+    private DcrPrefs() {}
+
+    static synchronized void init(Context ctx) {
+        if (sp == null) sp = ctx.getApplicationContext().getSharedPreferences("dcr_prefs", Context.MODE_PRIVATE);
+        DcrAudioHook.setVoiceFxPreset(getInt("fx_preset", 0));
+        DcrAudioHook.setSoundpadReplaceMic(getBool("sp_replace", false));
+        DcrAudioHook.setSoundpadLocalMonitor(getBool("sp_monitor", true));
+    }
+
+    private static boolean getBool(String k, boolean def) {
+        return sp == null ? def : sp.getBoolean(k, def);
+    }
+
+    private static int getInt(String k, int def) {
+        return sp == null ? def : sp.getInt(k, def);
+    }
+
+    private static void put(String k, boolean v) {
+        if (sp != null) sp.edit().putBoolean(k, v).apply();
+    }
+
+    private static void put(String k, int v) {
+        if (sp != null) sp.edit().putInt(k, v).apply();
+    }
+
+    static boolean replayEnabled() { return getBool("replay_enabled", true); }
+    static void setReplayEnabled(boolean v) { put("replay_enabled", v); }
+
+    static int replayMinutes() {
+        int m = getInt("replay_minutes", 5);
+        for (int s : REPLAY_STEPS) if (s == m) return m;
+        return 5;
+    }
+    static void setReplayMinutes(int v) { put("replay_minutes", v); }
+
+    static boolean voiceWindow() { return getBool("voice_window", true); }
+    static void setVoiceWindow(boolean v) { put("voice_window", v); }
+
+    static boolean includeMic() { return getBool("include_mic", true); }
+    static void setIncludeMic(boolean v) { put("include_mic", v); }
+
+    static void saveFxPreset(int p) { put("fx_preset", p); }
+    static void saveSoundpad(boolean replace, boolean monitor) {
+        put("sp_replace", replace);
+        put("sp_monitor", monitor);
+    }
+}

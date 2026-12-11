@@ -60,6 +60,11 @@ public final class DcrAudioHook {
     private static final AtomicLong micFrames = new AtomicLong();
     private static volatile int lastRemoteSr, lastMicSr, lastRemoteCh, lastMicCh;
 
+    /* Активность звонка и уровни громкости (для «Отката», окна войса и подписи «кто говорит» в видео) */
+    private static volatile long lastRemoteVoiceNs, lastRemoteAnyNs, lastMicNs;
+    private static volatile float remoteLevel, micLevel;
+    private static final long CALL_TIMEOUT_NS = 3_000_000_000L;
+
     /* ----------------------------- войсмод ----------------------------- */
 
     private static final DcrVoiceFx voiceFx = new DcrVoiceFx();
@@ -302,6 +307,11 @@ public final class DcrAudioHook {
         float[] pcm = s.pcm(n);
         if (!readPcm(data, offset, n, enc, pcm)) return;
 
+        long now = System.nanoTime();
+        lastRemoteAnyNs = now;
+        if (isVoiceTrack(track)) lastRemoteVoiceNs = now;
+        remoteLevel = rms(pcm, n);
+
         pushToRing(pcm, frames, rate, ch, s, remoteRing, remoteFrames, true);
 
         // Локальный мониторинг саундпада: подмешиваем клип в динамик после захвата,
@@ -371,7 +381,21 @@ public final class DcrAudioHook {
             writePcm(pcm, n, data, offset, enc);
         }
 
+        lastMicNs = System.nanoTime();
+        micLevel = rms(pcm, n);
         pushToRing(pcm, frames, rate, ch, s, micRing, micFrames, false);
+    }
+
+    private static float rms(float[] pcm, int n) {
+        if (n <= 0) return 0f;
+        double acc = 0;
+        int step = n > 2048 ? 4 : 1;
+        int cnt = 0;
+        for (int i = 0; i < n; i += step) {
+            acc += pcm[i] * pcm[i];
+            cnt++;
+        }
+        return (float) Math.sqrt(acc / Math.max(1, cnt));
     }
 
     /* ----------------------------- общие хелперы ----------------------------- */
@@ -496,6 +520,33 @@ public final class DcrAudioHook {
         st.lastRemoteChannels = lastRemoteCh;
         st.lastMicChannels = lastMicCh;
         return st;
+    }
+
+    /** Идёт ли звонок: голосовой трек Discord пишет звук (или звук + микрофон одновременно). */
+    public static boolean isCallActive() {
+        long now = System.nanoTime();
+        boolean voice = lastRemoteVoiceNs != 0 && now - lastRemoteVoiceNs < CALL_TIMEOUT_NS;
+        boolean any = lastRemoteAnyNs != 0 && now - lastRemoteAnyNs < CALL_TIMEOUT_NS;
+        boolean mic = lastMicNs != 0 && now - lastMicNs < CALL_TIMEOUT_NS;
+        return voice || (any && mic);
+    }
+
+    /** Discord сейчас воспроизводит звук (кто-то в канале). */
+    public static boolean isRemoteActive() {
+        return lastRemoteAnyNs != 0 && System.nanoTime() - lastRemoteAnyNs < CALL_TIMEOUT_NS;
+    }
+
+    /** Discord сейчас читает микрофон. */
+    public static boolean isMicActive() {
+        return lastMicNs != 0 && System.nanoTime() - lastMicNs < CALL_TIMEOUT_NS;
+    }
+
+    public static boolean isRemoteSpeaking() {
+        return isCallActive() && System.nanoTime() - lastRemoteAnyNs < 400_000_000L && remoteLevel > 0.015f;
+    }
+
+    public static boolean isMicSpeaking() {
+        return System.nanoTime() - lastMicNs < 400_000_000L && micLevel > 0.015f;
     }
 
     public static void setVoiceFxPreset(int preset) {

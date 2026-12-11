@@ -1,7 +1,6 @@
 package com.dcr.hook;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Application;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -54,18 +53,18 @@ public final class DcrOverlay {
     private DcrOverlay() {}
 
     static final int REQ_PICK_AUDIO = 0x4DC5;
-    private static final int THEME = android.R.style.Theme_DeviceDefault_Dialog_Alert;
-    private static final int COLOR_IDLE = Color.argb(235, 89, 102, 242);   // Discord blurple
+    private static final int COLOR_IDLE = 0xF01E1F22;
     private static final int COLOR_REC = Color.argb(240, 224, 46, 56);
     private static final int COLOR_FX = Color.argb(240, 140, 61, 224);
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Map<Activity, TextView> pills = new WeakHashMap<>();
     private static WeakReference<Activity> current = new WeakReference<>(null);
+    private static WeakReference<Activity> resumed = new WeakReference<>(null);
+    private static int startedCount;
     private static Application application;
     private static int pillX = -1;
     private static int pillY = -1;
-    private static Runnable soundpadRefresh;
     private static boolean refresherRunning;
 
     /* ============================ жизненный цикл ============================ */
@@ -75,25 +74,41 @@ public final class DcrOverlay {
         application = app;
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { }
-            @Override public void onActivityStarted(Activity a) { }
+            @Override public void onActivityStarted(Activity a) { startedCount++; }
             @Override public void onActivityResumed(Activity a) {
                 current = new WeakReference<>(a);
+                resumed = new WeakReference<>(a);
                 attachPill(a);
             }
-            @Override public void onActivityPaused(Activity a) { }
-            @Override public void onActivityStopped(Activity a) { }
+            @Override public void onActivityPaused(Activity a) {
+                if (resumed.get() == a) resumed = new WeakReference<>(null);
+            }
+            @Override public void onActivityStopped(Activity a) { startedCount = Math.max(0, startedCount - 1); }
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
             @Override public void onActivityDestroyed(Activity a) {
                 detachPill(a);
                 if (current.get() == a) current = new WeakReference<>(null);
             }
         });
+        DcrPrefs.init(app);
+        DcrRecorderEngine.get().init(app);
+        DcrVoiceWindow.init(app);
         DcrLog.i("overlay initialized for " + app.getPackageName());
     }
 
     static Activity currentActivity() {
         Activity a = current.get();
         return (a == null || a.isFinishing()) ? null : a;
+    }
+
+    /** Активити Discord на экране прямо сейчас (null — Discord свёрнут). */
+    static Activity resumedActivity() {
+        Activity a = resumed.get();
+        return (a == null || a.isFinishing()) ? null : a;
+    }
+
+    static boolean isAppInForeground() {
+        return startedCount > 0;
     }
 
     /* ============================ плавающая кнопка ============================ */
@@ -122,8 +137,10 @@ public final class DcrOverlay {
                 GradientDrawable bg = new GradientDrawable();
                 bg.setCornerRadius(dp(a, 18));
                 bg.setColor(COLOR_IDLE);
+                bg.setStroke(dp(a, 1), 0x33FFFFFF);
+                pill.setElevation(dp(a, 6));
                 pill.setBackground(bg);
-                pill.setText("● REC");
+                pill.setText(idleLabel());
 
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -205,7 +222,7 @@ public final class DcrOverlay {
                 }
                 case MotionEvent.ACTION_UP:
                     v.setAlpha(1f);
-                    if (!dragging) showMainMenu(activity);
+                    if (!dragging) DcrSheet.show(activity);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     v.setAlpha(1f);
@@ -236,7 +253,13 @@ public final class DcrOverlay {
         });
     }
 
-    private static void refreshPills() {
+    private static CharSequence idleLabel() {
+        android.text.SpannableString ss = new android.text.SpannableString("● REC");
+        ss.setSpan(new android.text.style.ForegroundColorSpan(DcrUi.RED), 0, 1, 0);
+        return ss;
+    }
+
+    static void refreshPills() {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
         String label;
         int color;
@@ -248,190 +271,35 @@ public final class DcrOverlay {
         } else if (DcrAudioHook.getVoiceFxPreset() != DcrVoiceFx.PRESET_OFF) {
             label = "🎛 FX ON";
             color = COLOR_FX;
+        } else if (eng.isReplayRecording()) {
+            label = "⟲ " + DcrSheet.mmss(eng.replayAvailableSec());
+            color = COLOR_IDLE;
         } else {
             label = "● REC";
             color = COLOR_IDLE;
         }
+        CharSequence styled = label.startsWith("● ") ? idleLabel() : label;
         for (TextView p : pills.values()) {
             if (p == null) continue;
-            if (!label.contentEquals(p.getText())) p.setText(label);
+            if (!styled.toString().contentEquals(p.getText())) p.setText(styled);
             if (p.getBackground() instanceof GradientDrawable) ((GradientDrawable) p.getBackground()).setColor(color);
         }
-    }
-
-    /* ============================ общие хелперы UI ============================ */
-
-    private static int themeColor(Context c, int attr, int fallback) {
-        TypedArray ta = c.obtainStyledAttributes(new int[]{attr});
-        try {
-            return ta.getColor(0, fallback);
-        } finally {
-            ta.recycle();
-        }
-    }
-
-    private static View titleView(Context tc, String title, String subtitle) {
-        LinearLayout box = new LinearLayout(tc);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(tc, 24), dp(tc, 20), dp(tc, 24), dp(tc, 8));
-        TextView t = new TextView(tc);
-        t.setText(title);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(themeColor(tc, android.R.attr.textColorPrimary, Color.WHITE));
-        box.addView(t);
-        if (subtitle != null) {
-            TextView s = new TextView(tc);
-            s.setText(subtitle);
-            s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            s.setTextColor(themeColor(tc, android.R.attr.textColorSecondary, Color.LTGRAY));
-            s.setPadding(0, dp(tc, 6), 0, 0);
-            box.addView(s);
-        }
-        return box;
-    }
-
-    /** Показывает диалог шторкой снизу на всю ширину — как action sheet в iOS-версии. */
-    private static AlertDialog sheet(AlertDialog.Builder b) {
-        return sheet(b.create());
-    }
-
-    private static AlertDialog sheet(AlertDialog d) {
-        Window w = d.getWindow();
-        if (w != null) {
-            w.setGravity(Gravity.BOTTOM);
-            w.setWindowAnimations(android.R.style.Animation_InputMethod);
-        }
-        d.show();
-        if (w != null) {
-            WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            w.setAttributes(lp);
-        }
-        return d;
-    }
-
-    private static void alert(Activity a, String title, String message) {
-        if (a == null || a.isFinishing()) return;
-        new AlertDialog.Builder(a, THEME).setTitle(title).setMessage(message)
-                .setPositiveButton("OK", null).show();
     }
 
     private static void toast(Context c, String msg) {
         Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
     }
 
-    private static void startSafely(Activity a, Intent i) {
-        try {
-            a.startActivity(i);
-        } catch (ActivityNotFoundException e) {
-            toast(a, "Нет приложения для этого действия");
-        } catch (Throwable t) {
-            DcrLog.e("startActivity", t);
-            toast(a, "Ошибка: " + t.getMessage());
-        }
-    }
-
-    /* ================================ главное меню ================================ */
-
-    static void showMainMenu(Activity a) {
-        if (a == null || a.isFinishing()) return;
-        DcrRecorderEngine eng = DcrRecorderEngine.get();
-        DcrAudioHook.Stats st = DcrAudioHook.getStats();
-        String fxName = DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset());
-
-        String status = String.format(Locale.US,
-                "Хук: %s (%d) | Участники: %s (%d Гц)\nМикрофон: %s (%d Гц) | Запись мик: %s\nВойсмод: %s",
-                st.hooksInstalled ? "OK" : "ERR", st.hookedMethods,
-                st.remoteFramesCaptured > 0 ? "активен" : "нет", st.lastRemoteSampleRate,
-                st.micFramesCaptured > 0 ? "активен" : "нет", st.lastMicSampleRate,
-                eng.includeMicrophone ? "ВКЛ" : "ВЫКЛ",
-                fxName);
-
-        List<String> titles = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-
-        if (eng.isRecording()) {
-            titles.add("⏹ Остановить и сохранить");
-            actions.add(() -> eng.stop((item, error) -> {
-                refreshPills();
-                Activity top = currentActivity() != null ? currentActivity() : a;
-                if (error != null) {
-                    alert(top, "Ошибка остановки", error);
-                } else if (item != null) {
-                    showSaved(top, item);
-                }
-            }));
-        } else {
-            titles.add("🎙 Записать войс (все участники, WAV)");
-            actions.add(() -> eng.startVoice(a, error -> {
-                refreshPills();
-                if (error != null) alert(a, "Ошибка старта", error);
-            }));
-            titles.add("🎬 Записать экран + войс (MP4)");
-            actions.add(() -> eng.startScreen(a, error -> {
-                refreshPills();
-                if (error != null) alert(a, "Ошибка записи экрана", error);
-            }));
-        }
-
-        titles.add("🎛 Войсмод (Великан / Демон / Робот...)");
-        actions.add(() -> showVoiceFxMenu(a));
-
-        titles.add("🎵 Саундпад в микрофон");
-        actions.add(() -> showSoundpad(a));
-
-        titles.add(eng.includeMicrophone ? "🎤 Выключить мой микрофон в записи" : "🎤 Включить мой микрофон в записи");
-        actions.add(() -> eng.includeMicrophone = !eng.includeMicrophone);
-
-        titles.add("📁 Сохранённые записи");
-        actions.add(() -> showRecordings(a));
-
-        AlertDialog.Builder b = new AlertDialog.Builder(a, THEME);
-        b.setCustomTitle(titleView(b.getContext(), "Discord Call Recorder + FX", status));
-        b.setItems(titles.toArray(new String[0]), (d, which) -> actions.get(which).run());
-        b.setNegativeButton("Отмена", null);
-        sheet(b);
-    }
-
-    private static void showSaved(Activity a, DcrRecordingStore.Item item) {
-        if (a == null || a.isFinishing()) return;
-        new AlertDialog.Builder(a, THEME)
-                .setTitle("Сохранено")
-                .setMessage(item.name + "\n\nПапка: " + item.locationLabel())
-                .setPositiveButton("Поделиться", (d, w) -> startSafely(a, DcrRecordingStore.shareIntent(item)))
-                .setNeutralButton("Открыть", (d, w) -> startSafely(a, DcrRecordingStore.openIntent(item)))
-                .setNegativeButton("Готово", null)
-                .show();
-    }
-
-    /* ================================== войсмод ================================== */
-
-    private static void showVoiceFxMenu(Activity a) {
-        String[] names = new String[DcrVoiceFx.PRESET_COUNT];
-        for (int p = 0; p < names.length; p++) names[p] = DcrVoiceFx.presetNameRu(p);
-        AlertDialog.Builder b = new AlertDialog.Builder(a, THEME);
-        b.setCustomTitle(titleView(b.getContext(), "🎛 Войсмод (эффект на микрофон)",
-                "Для чистого эффекта отключи шумоподавление Krisp в настройках голоса Discord"));
-        b.setSingleChoiceItems(names, DcrAudioHook.getVoiceFxPreset(), (d, which) -> {
-            DcrAudioHook.setVoiceFxPreset(which);
-            refreshPills();
-            d.dismiss();
-        });
-        b.setNegativeButton("Отмена", null);
-        sheet(b);
-    }
-
     /* ================================== саундпад ================================== */
 
-    private static File soundpadDir(Context c) {
+    static File soundpadDir(Context c) {
         File dir = new File(c.getFilesDir(), "DiscordSoundpad");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         return dir;
     }
 
-    private static List<File> listClips(Context c) {
+    static List<File> listClips(Context c) {
         File[] files = soundpadDir(c).listFiles();
         List<File> out = new ArrayList<>();
         if (files != null) {
@@ -441,95 +309,7 @@ public final class DcrOverlay {
         return out;
     }
 
-    private static void showSoundpad(Activity a) {
-        AlertDialog.Builder b = new AlertDialog.Builder(a, THEME);
-        Context tc = b.getContext();
-        ListView lv = new ListView(tc);
-        List<String> rows = new ArrayList<>();
-        List<File> clips = new ArrayList<>();
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(tc, android.R.layout.simple_list_item_1, rows);
-        lv.setAdapter(adapter);
-        final int fixedRows = 4;
-
-        Runnable rebuild = () -> {
-            rows.clear();
-            clips.clear();
-            rows.add(DcrAudioHook.getSoundpadReplaceMic()
-                    ? "🔁 Режим: заменять микрофон" : "🔁 Режим: подмешивать к голосу");
-            rows.add(DcrAudioHook.getSoundpadLocalMonitor()
-                    ? "🎧 Слышать звук самому: ВКЛ" : "🎧 Слышать звук самому: ВЫКЛ");
-            rows.add("➕ Добавить звуки (MP3 / WAV / M4A / OGG)");
-            rows.add(DcrAudioHook.isSoundpadPlaying() ? "⏹ Остановить звук (играет)" : "⏹ Остановить звук");
-            clips.addAll(listClips(a));
-            for (File f : clips) rows.add("▶️ " + f.getName());
-            if (clips.isEmpty()) rows.add("Звуков пока нет — нажми «Добавить звуки»");
-            adapter.notifyDataSetChanged();
-        };
-
-        lv.setOnItemClickListener((parent, view, pos, id) -> {
-            switch (pos) {
-                case 0:
-                    DcrAudioHook.setSoundpadReplaceMic(!DcrAudioHook.getSoundpadReplaceMic());
-                    rebuild.run();
-                    return;
-                case 1:
-                    DcrAudioHook.setSoundpadLocalMonitor(!DcrAudioHook.getSoundpadLocalMonitor());
-                    rebuild.run();
-                    return;
-                case 2:
-                    pickAudio(a);
-                    return;
-                case 3:
-                    DcrAudioHook.stopSoundpad();
-                    rebuild.run();
-                    return;
-                default:
-                    break;
-            }
-            int ci = pos - fixedRows;
-            if (ci < 0 || ci >= clips.size()) return;
-            File clip = clips.get(ci);
-            new Thread(() -> {
-                try {
-                    DcrAudioHook.playSoundpadFile(clip);
-                    main.post(rebuild);
-                } catch (Throwable t) {
-                    DcrLog.e("soundpad", t);
-                    main.post(() -> alert(a, "Не удалось открыть звук",
-                            t.getMessage() != null ? t.getMessage() : "Неподдерживаемый формат"));
-                }
-            }, "dcr-soundpad").start();
-        });
-
-        lv.setOnItemLongClickListener((parent, view, pos, id) -> {
-            int ci = pos - fixedRows;
-            if (ci < 0 || ci >= clips.size()) return false;
-            File clip = clips.get(ci);
-            new AlertDialog.Builder(a, THEME)
-                    .setTitle("Удалить звук?")
-                    .setMessage(clip.getName())
-                    .setPositiveButton("Удалить", (d, w) -> {
-                        //noinspection ResultOfMethodCallIgnored
-                        clip.delete();
-                        rebuild.run();
-                    })
-                    .setNegativeButton("Отмена", null)
-                    .show();
-            return true;
-        });
-
-        b.setCustomTitle(titleView(tc, "🎵 Саундпад в войс",
-                "Нажми на звук — он пойдёт в твой микрофон. Долгое нажатие — удалить."));
-        b.setView(lv);
-        b.setPositiveButton("Готово", null);
-        AlertDialog d = b.create();
-        soundpadRefresh = rebuild;
-        d.setOnDismissListener(x -> soundpadRefresh = null);
-        rebuild.run();
-        sheet(d);
-    }
-
-    private static void pickAudio(Activity a) {
+    static void pickAudio(Activity a) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("audio/*");
@@ -585,7 +365,7 @@ public final class DcrOverlay {
             final int added = ok;
             main.post(() -> {
                 toast(app, "Добавлено звуков: " + added);
-                if (soundpadRefresh != null) soundpadRefresh.run();
+                DcrSheet.onSoundsChanged();
             });
         }, "dcr-import").start();
     }
@@ -599,66 +379,5 @@ public final class DcrOverlay {
         }
         if (name == null || name.trim().isEmpty()) name = "sound_" + System.currentTimeMillis();
         return name.replaceAll("[\\\\/:*?\"<>|]", "_");
-    }
-
-    /* ============================ сохранённые записи ============================ */
-
-    private static void showRecordings(Activity a) {
-        AlertDialog.Builder b = new AlertDialog.Builder(a, THEME);
-        Context tc = b.getContext();
-        ListView lv = new ListView(tc);
-        List<String> rows = new ArrayList<>(Arrays.asList("Загрузка…"));
-        List<DcrRecordingStore.Item> items = new ArrayList<>();
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(tc, android.R.layout.simple_list_item_1, rows);
-        lv.setAdapter(adapter);
-
-        Runnable[] reload = new Runnable[1];
-        reload[0] = () -> {
-            final Context app = a.getApplicationContext();
-            new Thread(() -> {
-                List<DcrRecordingStore.Item> list = DcrRecordingStore.list(app, DcrRecorderEngine.get().activeFileName());
-                main.post(() -> {
-                    items.clear();
-                    items.addAll(list);
-                    rows.clear();
-                    for (DcrRecordingStore.Item it : list) {
-                        rows.add(String.format(Locale.US, "%s %s\n%.2f МБ — нажми, чтобы отправить / открыть",
-                                it.name.endsWith(".mp4") ? "🎬" : "🎙", it.name, it.size / (1024.0 * 1024.0)));
-                    }
-                    if (list.isEmpty()) rows.add("Записей пока нет");
-                    adapter.notifyDataSetChanged();
-                });
-            }, "dcr-list").start();
-        };
-
-        lv.setOnItemClickListener((parent, view, pos, id) -> {
-            if (pos < 0 || pos >= items.size()) return;
-            DcrRecordingStore.Item it = items.get(pos);
-            new AlertDialog.Builder(a, THEME)
-                    .setTitle(it.name)
-                    .setItems(new String[]{"📤 Поделиться / отправить", "▶️ Открыть", "🗑 Удалить"}, (d, which) -> {
-                        if (which == 0) {
-                            startSafely(a, DcrRecordingStore.shareIntent(it));
-                        } else if (which == 1) {
-                            startSafely(a, DcrRecordingStore.openIntent(it));
-                        } else {
-                            new Thread(() -> {
-                                boolean ok = DcrRecordingStore.delete(a.getApplicationContext(), it);
-                                main.post(() -> {
-                                    if (!ok) toast(a, "Не удалось удалить");
-                                    reload[0].run();
-                                });
-                            }, "dcr-delete").start();
-                        }
-                    })
-                    .setNegativeButton("Отмена", null)
-                    .show();
-        });
-
-        b.setCustomTitle(titleView(tc, "📁 Записи Discord", "Папка: Загрузки/" + DcrRecordingStore.FOLDER));
-        b.setView(lv);
-        b.setPositiveButton("Готово", null);
-        sheet(b);
-        reload[0].run();
     }
 }

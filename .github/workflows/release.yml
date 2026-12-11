@@ -106,6 +106,37 @@ jobs:
           fi
           ls -la discord.apk
 
+      - name: Allow "draw over other apps" (voice window)
+        run: |
+          cd work
+          AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt"
+          echo "aapt: $AAPT"
+          PERM=android.permission.SYSTEM_ALERT_WINDOW
+          if "$AAPT" dump permissions discord.apk | grep -q "$PERM"; then
+            echo "Discord уже объявляет $PERM — ничего не меняю"
+            exit 0
+          fi
+          echo "$PERM нет в манифесте — пробую добавить через APKEditor"
+          set +e
+          rm -rf dec && java -jar apkeditor.jar d -i discord.apk -o dec -t xml
+          if [ -f dec/AndroidManifest.xml ]; then
+            python3 - <<'PY'
+          import re
+          p = "dec/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          line = '<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>'
+          s = re.sub(r"(<uses-permission\b)", line + "\n  \\1", s, count=1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+            { java -jar apkeditor.jar b -i dec -o discord-sa.apk || java -jar apkeditor.jar b -i dec -o discord-sa.apk -t xml; } \
+              && "$AAPT" dump badging discord-sa.apk >/dev/null \
+              && "$AAPT" dump permissions discord-sa.apk | grep -q "$PERM" \
+              && mv discord-sa.apk discord.apk && echo "Разрешение добавлено"
+          fi
+          "$AAPT" dump permissions discord.apk | grep -q "$PERM" || echo "::warning::Не удалось добавить $PERM — «Окно войса» поверх других приложений работать не будет"
+          rm -rf dec
+          exit 0
+
       - name: Embed modules with LSPatch
         run: |
           cd work
@@ -141,8 +172,10 @@ jobs:
           **Как установить:**
           1. Удали обычный Discord (у мода другая подпись — поверх не встанет).
           2. Скачай нужный .apk ниже и установи.
-          3. Войди в аккаунт, зайди в войс — нажми плавающую кнопку **● REC** (её можно перетаскивать).
-             Kettu — в настройках Discord, раздел Kettu.
+          3. Войди в аккаунт, нажми плавающую кнопку **● REC** (её можно перетаскивать) — откроется меню
+             как на iPhone: Запись / Голос / Звуки / Ещё. Kettu — в настройках Discord, раздел Kettu.
+          4. **Откат** пишется сам во время звонка (1–45 мин) — «Сохранить» склеит последние минуты в MP4.
+             **Окно войса** появится, когда свернёшь Discord во время звонка (нужно разрешение «Поверх других окон»).
 
           Записи сохраняются в «Загрузки/DiscordRecordings».
           \`DiscordCallRecorder-module.apk\` — только модуль, для LSPosed / LSPatch Manager.

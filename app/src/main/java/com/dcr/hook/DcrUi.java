@@ -1,0 +1,498 @@
+package com.dcr.hook;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+/**
+ * Общие элементы интерфейса в стиле iOS-версии: тёмная шторка, карточки, плитки с иконками,
+ * чипы, переключатели. Иконки рисуются кодом — у модуля в чужом APK нет своих ресурсов.
+ */
+final class DcrUi {
+    private DcrUi() {}
+
+    static final int BG = 0xFF111214;
+    static final int CARD = 0xFF1A1B1E;
+    static final int CARD_STROKE = 0xFF26272B;
+    static final int SEGMENT = 0xFF1E1F22;
+    static final int CHIP = 0xFF232428;
+    static final int TEXT = 0xFFF2F3F5;
+    static final int TEXT2 = 0xFF949BA4;
+    static final int TEXT3 = 0xFF6D727A;
+    static final int GREEN = 0xFF3BA55D;
+    static final int YELLOW = 0xFFF0B232;
+    static final int YELLOW_DIM = 0xFF5C4A1F;
+    static final int RED = 0xFFED4245;
+    static final int BLURPLE = 0xFF5865F2;
+    static final int FOLDER_BG = 0xFF3B2F14;
+
+    static int dp(Context c, float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
+    }
+
+    static GradientDrawable round(int color, float radiusPx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusPx);
+        return g;
+    }
+
+    static GradientDrawable roundStroke(int color, float radiusPx, int strokePx, int strokeColor) {
+        GradientDrawable g = round(color, radiusPx);
+        g.setStroke(strokePx, strokeColor);
+        return g;
+    }
+
+    /** Фон с откликом на нажатие. */
+    static Drawable pressable(Drawable content, float radiusPx) {
+        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, round(Color.WHITE, radiusPx));
+    }
+
+    static TextView text(Context c, String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        return t;
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h) {
+        return new LinearLayout.LayoutParams(w, h);
+    }
+
+    static LinearLayout.LayoutParams lpMargins(int w, int h, int l, int t, int r, int b) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.setMargins(l, t, r, b);
+        return p;
+    }
+
+    static LinearLayout.LayoutParams weight(float w) {
+        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
+    }
+
+    static LinearLayout vbox(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    static LinearLayout hbox(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    /** Карточка: скруглённый прямоугольник чуть светлее фона шторки. */
+    static LinearLayout card(Context c) {
+        LinearLayout l = vbox(c);
+        l.setBackground(roundStroke(CARD, dp(c, 20), dp(c, 1), CARD_STROKE));
+        int p = dp(c, 14);
+        l.setPadding(p, p, p, p);
+        return l;
+    }
+
+    static LinearLayout.LayoutParams cardLp(Context c) {
+        return lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                0, 0, 0, dp(c, 10));
+    }
+
+    /** Квадратная плитка с иконкой (как у пунктов в iOS-меню). */
+    static View tile(Context c, int bg, int icon, int iconColor, int sizeDp) {
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(round(bg, dp(c, sizeDp * 0.3f)));
+        IconView iv = new IconView(c, icon, iconColor);
+        int pad = dp(c, sizeDp * 0.22f);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        p.setMargins(pad, pad, pad, pad);
+        f.addView(iv, p);
+        f.setLayoutParams(lp(dp(c, sizeDp), dp(c, sizeDp)));
+        return f;
+    }
+
+    /** Строка карточки: плитка, заголовок + подзаголовок, справа — accessory (стрелка, свитч…). */
+    static final class Row {
+        final LinearLayout root;
+        final TextView title;
+        final TextView subtitle;
+
+        Row(LinearLayout root, TextView title, TextView subtitle) {
+            this.root = root;
+            this.title = title;
+            this.subtitle = subtitle;
+        }
+    }
+
+    static Row row(Context c, View tile, String title, String subtitle, View accessory) {
+        LinearLayout r = hbox(c);
+        if (tile != null) r.addView(tile);
+        LinearLayout texts = vbox(c);
+        texts.setPadding(tile != null ? dp(c, 12) : 0, 0, dp(c, 8), 0);
+        TextView t = text(c, title, 16, TEXT, true);
+        texts.addView(t);
+        TextView s = null;
+        if (subtitle != null) {
+            s = text(c, subtitle, 13, TEXT2, false);
+            s.setLineSpacing(0, 1.12f);
+            s.setPadding(0, dp(c, 4), 0, 0);
+            texts.addView(s);
+        }
+        r.addView(texts, weight(1));
+        if (accessory != null) r.addView(accessory);
+        return new Row(r, t, s);
+    }
+
+    static View chevron(Context c) {
+        IconView iv = new IconView(c, IconView.CHEVRON, TEXT3);
+        iv.setLayoutParams(lp(dp(c, 18), dp(c, 18)));
+        return iv;
+    }
+
+    static Switch toggle(Context c, boolean on) {
+        Switch sw = new Switch(c);
+        sw.setChecked(on);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        sw.setThumbTintList(new ColorStateList(states, new int[]{Color.WHITE, 0xFFB5BAC1}));
+        sw.setTrackTintList(new ColorStateList(states, new int[]{GREEN, 0xFF4E5058}));
+        return sw;
+    }
+
+    static TextView sectionHeader(Context c, String s) {
+        TextView t = text(c, s.toUpperCase(), 12, TEXT3, true);
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(c, 6), dp(c, 10), 0, dp(c, 10));
+        return t;
+    }
+
+    /** Чип статуса «● Хук». */
+    static TextView statusChip(Context c, String label, int dotColor) {
+        TextView t = text(c, "", 13, TEXT, true);
+        t.setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));
+        t.setBackground(round(CHIP, dp(c, 16)));
+        setStatus(t, label, dotColor);
+        return t;
+    }
+
+    static void setStatus(TextView chip, String label, int dotColor) {
+        android.text.SpannableString ss = new android.text.SpannableString("● " + label);
+        ss.setSpan(new android.text.style.ForegroundColorSpan(dotColor), 0, 1, 0);
+        chip.setText(ss);
+    }
+
+    /** Большая кнопка на всю ширину. */
+    static LinearLayout bigButton(Context c, int icon, String label, int bg, int fg) {
+        LinearLayout b = hbox(c);
+        b.setGravity(Gravity.CENTER);
+        b.setMinimumHeight(dp(c, 50));
+        b.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
+        b.setBackground(pressable(round(bg, dp(c, 16)), dp(c, 16)));
+        if (icon != 0) {
+            IconView iv = new IconView(c, icon, fg);
+            b.addView(iv, lpMargins(dp(c, 18), dp(c, 18), 0, 0, dp(c, 8), 0));
+        }
+        TextView t = text(c, label, 15, fg, true);
+        b.addView(t);
+        b.setClickable(true);
+        return b;
+    }
+
+    static void setBigButton(LinearLayout b, String label, int bg, int fg) {
+        Context c = b.getContext();
+        b.setBackground(pressable(round(bg, dp(c, 16)), dp(c, 16)));
+        for (int i = 0; i < b.getChildCount(); i++) {
+            View v = b.getChildAt(i);
+            if (v instanceof TextView) {
+                TextView t = (TextView) v;
+                if (!label.contentEquals(t.getText())) t.setText(label);
+                t.setTextColor(fg);
+            } else if (v instanceof IconView) {
+                ((IconView) v).setColor(fg);
+            }
+        }
+    }
+
+    /** ScrollView, который не выше заданной высоты (шторка не выше ~85% экрана). */
+    static final class MaxScroll extends ScrollView {
+        private final int maxH;
+
+        MaxScroll(Context c, int maxH) {
+            super(c);
+            this.maxH = maxH;
+            setVerticalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
+        }
+    }
+
+    /* ================================ иконки ================================ */
+
+    static final class IconView extends View {
+        static final int LOGO = 1, TARGET = 2, WAVE = 3, NOTE = 4, MORE = 5, RECORD = 6, WINDOW = 7,
+                HISTORY = 8, FOLDER = 9, CLOSE = 10, CHEVRON = 11, DOWNLOAD = 12, PLAY = 13, STOP = 14,
+                PLUS = 15, MIC = 16, TRASH = 17, SHARE = 18, VIDEO = 19, CHECK = 20, LOGS = 21, BACK = 22;
+
+        private final int icon;
+        private int color;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF r = new RectF();
+
+        IconView(Context c, int icon, int color) {
+            super(c);
+            this.icon = icon;
+            this.color = color;
+            fill.setStyle(Paint.Style.FILL);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setColor(int c) {
+            if (c != color) {
+                color = c;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            float w = getWidth();
+            float h = getHeight();
+            float s = Math.min(w, h);
+            cv.save();
+            cv.translate((w - s) / 2f, (h - s) / 2f);
+            fill.setColor(color);
+            stroke.setColor(color);
+            stroke.setStrokeWidth(Math.max(1.5f, s * 0.1f));
+            path.reset();
+            switch (icon) {
+                case LOGO: {
+                    r.set(s * 0.04f, s * 0.2f, s * 0.96f, s * 0.8f);
+                    cv.drawRoundRect(r, s * 0.18f, s * 0.18f, fill);
+                    fill.setColor(Color.BLACK);
+                    r.set(s * 0.24f, s * 0.38f, s * 0.42f, s * 0.62f);
+                    cv.drawRoundRect(r, s * 0.04f, s * 0.04f, fill);
+                    r.set(s * 0.58f, s * 0.38f, s * 0.76f, s * 0.62f);
+                    cv.drawRoundRect(r, s * 0.04f, s * 0.04f, fill);
+                    break;
+                }
+                case TARGET: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.42f, stroke);
+                    cv.drawCircle(s / 2, s / 2, s * 0.2f, fill);
+                    break;
+                }
+                case WAVE: {
+                    stroke.setStrokeWidth(s * 0.11f);
+                    float[] hs = {0.3f, 0.6f, 0.85f, 0.55f, 0.3f};
+                    for (int i = 0; i < hs.length; i++) {
+                        float x = s * (0.12f + i * 0.19f);
+                        cv.drawLine(x, s * (0.5f - hs[i] / 2), x, s * (0.5f + hs[i] / 2), stroke);
+                    }
+                    break;
+                }
+                case NOTE: {
+                    cv.drawOval(new RectF(s * 0.12f, s * 0.62f, s * 0.46f, s * 0.9f), fill);
+                    stroke.setStrokeWidth(s * 0.09f);
+                    cv.drawLine(s * 0.42f, s * 0.76f, s * 0.42f, s * 0.12f, stroke);
+                    path.moveTo(s * 0.42f, s * 0.12f);
+                    path.cubicTo(s * 0.6f, s * 0.2f, s * 0.82f, s * 0.24f, s * 0.78f, s * 0.48f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case MORE: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.43f, stroke);
+                    for (int i = -1; i <= 1; i++) cv.drawCircle(s / 2 + i * s * 0.2f, s / 2, s * 0.065f, fill);
+                    break;
+                }
+                case RECORD: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.42f, stroke);
+                    cv.drawCircle(s / 2, s / 2, s * 0.24f, fill);
+                    break;
+                }
+                case WINDOW: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    r.set(s * 0.06f, s * 0.26f, s * 0.7f, s * 0.84f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, stroke);
+                    path.moveTo(s * 0.3f, s * 0.26f);
+                    path.lineTo(s * 0.3f, s * 0.16f);
+                    path.lineTo(s * 0.94f, s * 0.16f);
+                    path.lineTo(s * 0.94f, s * 0.7f);
+                    path.lineTo(s * 0.7f, s * 0.7f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case HISTORY: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    r.set(s * 0.12f, s * 0.12f, s * 0.88f, s * 0.88f);
+                    cv.drawArc(r, 200, 290, false, stroke);
+                    path.moveTo(s * 0.04f, s * 0.3f);
+                    path.lineTo(s * 0.16f, s * 0.44f);
+                    path.lineTo(s * 0.32f, s * 0.32f);
+                    cv.drawPath(path, stroke);
+                    cv.drawLine(s * 0.5f, s * 0.3f, s * 0.5f, s * 0.52f, stroke);
+                    cv.drawLine(s * 0.5f, s * 0.52f, s * 0.64f, s * 0.62f, stroke);
+                    break;
+                }
+                case FOLDER: {
+                    path.moveTo(s * 0.06f, s * 0.24f);
+                    path.lineTo(s * 0.38f, s * 0.24f);
+                    path.lineTo(s * 0.46f, s * 0.33f);
+                    path.lineTo(s * 0.94f, s * 0.33f);
+                    path.lineTo(s * 0.94f, s * 0.82f);
+                    path.lineTo(s * 0.06f, s * 0.82f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case CLOSE: {
+                    stroke.setStrokeWidth(s * 0.11f);
+                    cv.drawLine(s * 0.25f, s * 0.25f, s * 0.75f, s * 0.75f, stroke);
+                    cv.drawLine(s * 0.75f, s * 0.25f, s * 0.25f, s * 0.75f, stroke);
+                    break;
+                }
+                case CHEVRON: {
+                    stroke.setStrokeWidth(s * 0.12f);
+                    path.moveTo(s * 0.38f, s * 0.2f);
+                    path.lineTo(s * 0.66f, s * 0.5f);
+                    path.lineTo(s * 0.38f, s * 0.8f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case BACK: {
+                    stroke.setStrokeWidth(s * 0.12f);
+                    path.moveTo(s * 0.62f, s * 0.2f);
+                    path.lineTo(s * 0.34f, s * 0.5f);
+                    path.lineTo(s * 0.62f, s * 0.8f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case DOWNLOAD: {
+                    stroke.setStrokeWidth(s * 0.1f);
+                    cv.drawLine(s * 0.5f, s * 0.1f, s * 0.5f, s * 0.62f, stroke);
+                    path.moveTo(s * 0.28f, s * 0.42f);
+                    path.lineTo(s * 0.5f, s * 0.64f);
+                    path.lineTo(s * 0.72f, s * 0.42f);
+                    path.moveTo(s * 0.12f, s * 0.66f);
+                    path.lineTo(s * 0.12f, s * 0.88f);
+                    path.lineTo(s * 0.88f, s * 0.88f);
+                    path.lineTo(s * 0.88f, s * 0.66f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case PLAY: {
+                    path.moveTo(s * 0.26f, s * 0.14f);
+                    path.lineTo(s * 0.86f, s * 0.5f);
+                    path.lineTo(s * 0.26f, s * 0.86f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case STOP: {
+                    r.set(s * 0.2f, s * 0.2f, s * 0.8f, s * 0.8f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, fill);
+                    break;
+                }
+                case PLUS: {
+                    stroke.setStrokeWidth(s * 0.11f);
+                    cv.drawLine(s * 0.5f, s * 0.16f, s * 0.5f, s * 0.84f, stroke);
+                    cv.drawLine(s * 0.16f, s * 0.5f, s * 0.84f, s * 0.5f, stroke);
+                    break;
+                }
+                case MIC: {
+                    r.set(s * 0.34f, s * 0.06f, s * 0.66f, s * 0.6f);
+                    cv.drawRoundRect(r, s * 0.16f, s * 0.16f, fill);
+                    stroke.setStrokeWidth(s * 0.08f);
+                    r.set(s * 0.2f, s * 0.26f, s * 0.8f, s * 0.74f);
+                    cv.drawArc(r, 0, 180, false, stroke);
+                    cv.drawLine(s * 0.5f, s * 0.74f, s * 0.5f, s * 0.92f, stroke);
+                    break;
+                }
+                case TRASH: {
+                    stroke.setStrokeWidth(s * 0.08f);
+                    cv.drawLine(s * 0.14f, s * 0.24f, s * 0.86f, s * 0.24f, stroke);
+                    cv.drawLine(s * 0.38f, s * 0.12f, s * 0.62f, s * 0.12f, stroke);
+                    path.moveTo(s * 0.24f, s * 0.24f);
+                    path.lineTo(s * 0.3f, s * 0.88f);
+                    path.lineTo(s * 0.7f, s * 0.88f);
+                    path.lineTo(s * 0.76f, s * 0.24f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case SHARE: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    cv.drawLine(s * 0.5f, s * 0.08f, s * 0.5f, s * 0.6f, stroke);
+                    path.moveTo(s * 0.3f, s * 0.26f);
+                    path.lineTo(s * 0.5f, s * 0.08f);
+                    path.lineTo(s * 0.7f, s * 0.26f);
+                    path.moveTo(s * 0.32f, s * 0.42f);
+                    path.lineTo(s * 0.16f, s * 0.42f);
+                    path.lineTo(s * 0.16f, s * 0.9f);
+                    path.lineTo(s * 0.84f, s * 0.9f);
+                    path.lineTo(s * 0.84f, s * 0.42f);
+                    path.lineTo(s * 0.68f, s * 0.42f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case VIDEO: {
+                    r.set(s * 0.06f, s * 0.26f, s * 0.68f, s * 0.74f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, fill);
+                    path.moveTo(s * 0.72f, s * 0.46f);
+                    path.lineTo(s * 0.94f, s * 0.3f);
+                    path.lineTo(s * 0.94f, s * 0.7f);
+                    path.lineTo(s * 0.72f, s * 0.54f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case CHECK: {
+                    stroke.setStrokeWidth(s * 0.13f);
+                    path.moveTo(s * 0.18f, s * 0.52f);
+                    path.lineTo(s * 0.42f, s * 0.76f);
+                    path.lineTo(s * 0.84f, s * 0.26f);
+                    cv.drawPath(path, stroke);
+                    break;
+                }
+                case LOGS: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    r.set(s * 0.14f, s * 0.08f, s * 0.86f, s * 0.92f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, stroke);
+                    cv.drawLine(s * 0.32f, s * 0.34f, s * 0.68f, s * 0.34f, stroke);
+                    cv.drawLine(s * 0.32f, s * 0.52f, s * 0.68f, s * 0.52f, stroke);
+                    cv.drawLine(s * 0.32f, s * 0.7f, s * 0.54f, s * 0.7f, stroke);
+                    break;
+                }
+                default:
+                    break;
+            }
+            cv.restore();
+        }
+    }
+}
