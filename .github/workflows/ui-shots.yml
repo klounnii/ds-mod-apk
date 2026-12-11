@@ -33,6 +33,16 @@ jobs:
         run: |
           ls -la tools/ui-shots/shots
           gh release delete ui-shots --yes --cleanup-tag 2>/dev/null || true
-          gh release create ui-shots tools/ui-shots/shots/*.png --target "$GITHUB_SHA" \
-            --title "UI screenshots (${GITHUB_SHA::7})" --notes "Рендер меню мода (Robolectric)." \
-            --prerelease --latest=false
+          for i in 1 2 3 4; do
+            gh release create ui-shots tools/ui-shots/shots/*.png --target "$GITHUB_SHA" \
+              --title "UI screenshots (${GITHUB_SHA::7})" --notes "Рендер меню мода (Robolectric)." \
+              --prerelease --latest=false && exit 0
+            sleep $((i * 30))
+          done
+          exit 1
+      - name: Upload shots (artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots
+          path: tools/ui-shots/shots/*.png
