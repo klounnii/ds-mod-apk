@@ -1,0 +1,20 @@
+// Рендер интерфейса мода в PNG (Robolectric, нативная графика) — чтобы видеть меню без телефона.
+// Запуск: ./gradlew -p tools/ui-shots test  -> картинки в tools/ui-shots/shots/
+plugins { id 'java' }
+repositories { google(); mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+configurations { androidAll }
+sourceSets {
+    test { java { srcDirs = ['src/test/java', '../../app/src/main/java', '../../xposed-stubs/src/main/java'] } }
+}
+dependencies {
+    testCompileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+test {
+    systemProperty 'robolectric.graphicsMode', 'NATIVE'
+    systemProperty 'shots.dir', "$projectDir/shots"
+    testLogging { showStandardStreams = true; exceptionFormat = 'full'; events 'failed', 'passed' }
+    maxHeapSize = '3g'
+}

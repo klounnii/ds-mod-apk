@@ -1,0 +1,160 @@
+package ui;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.TimeUnit;
+
+/** Снимки интерфейса: iPhone-размер 393×852 dp, @3x. */
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 34, qualifiers = "w393dp-h852dp-xxxhdpi-night")
+public class ShotTest {
+    private static final File DIR = new File(System.getProperty("shots.dir", "shots"));
+
+    private static void savePng(Bitmap b, String name) throws Exception {
+        DIR.mkdirs();
+        try (FileOutputStream o = new FileOutputStream(new File(DIR, name + ".png"))) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+        }
+        System.out.println("shot: " + name + " " + b.getWidth() + "x" + b.getHeight());
+    }
+
+    /** Отрисовать view шириной экрана (или своей), на фоне bg. */
+    private static void shot(View v, String name, int width, int bg, int pad) throws Exception {
+        v.measure(width > 0 ? View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+                        : View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        v.layout(0, 0, v.getMeasuredWidth(), v.getMeasuredHeight());
+        Bitmap b = Bitmap.createBitmap(v.getMeasuredWidth() + pad * 2, v.getMeasuredHeight() + pad * 2, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.drawColor(bg);
+        c.translate(pad, pad);
+        v.draw(c);
+        savePng(b, name);
+    }
+
+    private static void set(Class<?> cl, String field, Object value) throws Exception {
+        Field f = cl.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(null, value);
+    }
+
+    private static void idle(long ms) {
+        ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS);
+    }
+
+    private static void simulateCall(boolean on) throws Exception {
+        Class<?> hook = Class.forName("com.dcr.hook.DcrAudioHook");
+        long now = on ? System.nanoTime() + 3_600_000_000_000L : 0L;
+        set(hook, "lastRemoteVoiceNs", now);
+        set(hook, "lastRemoteAnyNs", now);
+        set(hook, "lastMicNs", now);
+        set(hook, "remoteLevel", on ? 0.2f : 0f);
+        set(hook, "micLevel", 0f);
+        set(hook, "lastRemoteSr", 48000);
+        Object eng = Class.forName("com.dcr.hook.DcrRecorderEngine").getDeclaredMethod("get").invoke(null);
+        Field cs = eng.getClass().getDeclaredField("callStartMs");
+        cs.setAccessible(true);
+        cs.setLong(eng, on ? SystemClock.elapsedRealtime() - 754_000L : 0L);
+    }
+
+    private static Dialog openSheet(Activity a, int tab) throws Exception {
+        Class<?> sheet = Class.forName("com.dcr.hook.DcrSheet");
+        set(sheet, "lastTab", tab);
+        set(sheet, "openMain", null);
+        Method show = sheet.getDeclaredMethod("show", Activity.class);
+        show.setAccessible(true);
+        show.invoke(null, a);
+        idle(1500);
+        Field om = sheet.getDeclaredField("openMain");
+        om.setAccessible(true);
+        return (Dialog) om.get(null);
+    }
+
+    private static void shootSheet(Dialog d, String name) throws Exception {
+        View sheet = d.getWindow().getDecorView().findViewWithTag("dcr_sheet");
+        sheet.setTranslationY(0);
+        sheet.setVisibility(View.VISIBLE);
+        int w = sheet.getResources().getDisplayMetrics().widthPixels;
+        shot(sheet, name, w, 0xFF000000, 0);
+        // всё содержимое вкладки целиком (без ограничения высоты прокрутки)
+        ViewGroup scroll = (ViewGroup) sheet.getClass().getClassLoader()
+                .loadClass("com.dcr.hook.DcrSheet$DragScroll").cast(findScroll(sheet));
+        View body = scroll.getChildAt(0);
+        scroll.removeView(body);
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(sheet.getContext());
+        holder.setBackgroundColor(0xFF111214);
+        int p = (int) (16 * sheet.getResources().getDisplayMetrics().density);
+        holder.setPadding(p, p, p, p);
+        holder.addView(body);
+        shot(holder, name + "_full", w, 0xFF111214, 0);
+    }
+
+    private static View findScroll(View v) {
+        if (v.getClass().getName().endsWith("DragScroll")) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = findScroll(g.getChildAt(i));
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    public void shots() throws Exception {
+        Activity a = Robolectric.buildActivity(Activity.class).setup().get();
+        String[] names = {"1_record", "2_voice", "3_sounds", "4_more"};
+        for (int t = 0; t < 4; t++) {
+            Dialog d = openSheet(a, t);
+            shootSheet(d, names[t]);
+            d.dismiss();
+            idle(500);
+        }
+        simulateCall(true);
+        Dialog d = openSheet(a, 0);
+        shootSheet(d, "1_record_in_call");
+        d.dismiss();
+        idle(500);
+
+        Class<?> ov = Class.forName("com.dcr.hook.DcrOverlay");
+        Method pill = ov.getDeclaredMethod("makePillPreview", Context.class, int.class);
+        pill.setAccessible(true);
+        String[] st = {"idle", "recording", "voicefx", "replay"};
+        for (int s = 0; s < 4; s++) {
+            View b = (View) pill.invoke(null, a, s);
+            idle(600);
+            shot(b, "5_button_" + st[s], 0, 0xFF313338, 24);
+        }
+
+        Class<?> vw = Class.forName("com.dcr.hook.DcrVoiceWindow");
+        Method build = vw.getDeclaredMethod("buildView", Context.class);
+        build.setAccessible(true);
+        View win = (View) build.invoke(null, a);
+        Method upd = vw.getDeclaredMethod("update");
+        upd.setAccessible(true);
+        upd.invoke(null);
+        shot(win, "6_voice_window", 0, 0xFF1E1F22, 0);
+        simulateCall(false);
+    }
+}

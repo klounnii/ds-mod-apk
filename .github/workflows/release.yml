@@ -5,7 +5,7 @@ name: Build ready Discord APK (release)
 on:
   push:
     branches: [ main, 'claude/**' ]
-    paths-ignore: [ 'README.md' ]
+    paths-ignore: [ 'README.md', 'tools/**', '.github/workflows/ui-shots.yml' ]
   workflow_dispatch:
     inputs:
       discord_apk_url:

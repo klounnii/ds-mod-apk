@@ -68,21 +68,29 @@ final class DcrVoiceWindow {
         if (root != null) update();
     }
 
-    private static void show() {
-        Context c = app;
+    private static View headView;
+
+    /** Содержимое окна (отдельно — для превью-скриншотов). */
+    static FrameLayout buildView(Context c) {
+        FrameLayout outer = new FrameLayout(c);
+        int sh = dp(c, 12);
+        outer.setPadding(sh, sh, sh, sh);
+        outer.setClipToPadding(false);
         LinearLayout box = vbox(c);
-        box.setBackground(roundStroke(0xF0111214, dp(c, 20), dp(c, 1), 0xFF2B2D31));
+        box.setBackground(roundStroke(0xF2141517, dp(c, 22), dp(c, 1), 0xFF2B2D31));
         box.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 14));
-        box.setElevation(dp(c, 8));
+        box.setElevation(dp(c, 10));
+        outer.addView(box, new FrameLayout.LayoutParams(dp(c, 232), -2));
 
         LinearLayout head = hbox(c);
+        headView = head;
         title = text(c, "", 15, TEXT, true);
         head.addView(title, weight(1));
         FrameLayout close = new FrameLayout(c);
         close.setBackground(round(0xFF2B2D31, dp(c, 13)));
         close.addView(new IconView(c, IconView.CLOSE, 0xFFB5BAC1),
                 new FrameLayout.LayoutParams(dp(c, 10), dp(c, 10), Gravity.CENTER));
-        close.setOnClickListener(v -> {
+        onTap(close, v -> {
             hiddenForThisCall = true;
             hide();
         });
@@ -111,7 +119,7 @@ final class DcrVoiceWindow {
         btns.addView(open, l2);
         box.addView(btns, lpMargins(-1, -2, 0, dp(c, 12), 0, 0));
 
-        save.setOnClickListener(v -> {
+        onTap(save, v -> {
             DcrRecorderEngine eng = DcrRecorderEngine.get();
             if (eng.replayAvailableSec() <= 0) {
                 Toast.makeText(c, "Откату пока нечего сохранять", Toast.LENGTH_SHORT).show();
@@ -122,12 +130,18 @@ final class DcrVoiceWindow {
                     err != null ? err : "Сохранено: Загрузки/" + DcrRecordingStore.FOLDER + "/" + item.name,
                     Toast.LENGTH_LONG).show());
         });
-        open.setOnClickListener(v -> openDiscord(c));
+        onTap(open, v -> openDiscord(c));
+        return outer;
+    }
 
+    private static void show() {
+        Context c = app;
+        FrameLayout box = buildView(c);
+        View head = headView;
         int type = Build.VERSION.SDK_INT >= 26
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
-        lp = new WindowManager.LayoutParams(dp(c, 230), WindowManager.LayoutParams.WRAP_CONTENT, type,
+        lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
@@ -139,6 +153,11 @@ final class DcrVoiceWindow {
             ((WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).addView(box, lp);
             root = box;
             update();
+            View card = box.getChildAt(0);
+            card.setAlpha(0f);
+            card.setScaleX(0.85f);
+            card.setScaleY(0.85f);
+            card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(340).setInterpolator(DcrSheet.SPRING).start();
         } catch (Throwable t) {
             DcrLog.e("voice window add", t);
             root = null;
@@ -171,7 +190,7 @@ final class DcrVoiceWindow {
         });
     }
 
-    private static void update() {
+    static void update() {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
         setStatus(title, "В войсе · " + DcrSheet.mmss(eng.callSeconds()), GREEN);
         boolean rs = DcrAudioHook.isRemoteSpeaking();
@@ -191,11 +210,16 @@ final class DcrVoiceWindow {
         View r = root;
         root = null;
         if (r == null) return;
-        try {
-            ((WindowManager) app.getSystemService(Context.WINDOW_SERVICE)).removeViewImmediate(r);
-        } catch (Throwable ignored) {
-            // уже снято
-        }
+        Runnable remove = () -> {
+            try {
+                ((WindowManager) app.getSystemService(Context.WINDOW_SERVICE)).removeViewImmediate(r);
+            } catch (Throwable ignored) {
+                // уже снято
+            }
+        };
+        View card = ((FrameLayout) r).getChildAt(0);
+        card.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(200).setInterpolator(EASE_IN)
+                .withEndAction(remove).start();
     }
 
     private static void openDiscord(Context c) {

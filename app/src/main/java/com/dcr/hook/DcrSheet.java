@@ -25,7 +25,6 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -62,28 +61,49 @@ final class DcrSheet {
     static final class Frame {
         final Activity activity;
         final Dialog dialog;
+        final FrameLayout root;
+        final View scrim;
         final LinearLayout sheet;
         final LinearLayout extra;
         final LinearLayout body;
+        final DragScroll scroll;
         final List<Runnable> updaters = new ArrayList<>();
         private final Runnable ticker;
+        private final int maxScrollH;
+        private boolean closing;
+        private Runnable afterClose;
 
         Frame(Activity a, View tile, String title, String subtitle) {
             activity = a;
             Context c = a;
-            dialog = new Dialog(a, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+            dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar) {
+                @Override
+                public void onBackPressed() {
+                    close();
+                }
+            };
+            root = new FrameLayout(c);
+            scrim = new View(c);
+            scrim.setBackgroundColor(0x8C000000);
+            scrim.setAlpha(0f);
+            scrim.setOnClickListener(v -> close());
+            root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+
             sheet = vbox(c);
-            float r = dp(c, 28);
+            sheet.setTag("dcr_sheet");
+            float r = dp(c, 30);
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(BG);
             bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
             sheet.setBackground(bg);
-            sheet.setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 18));
+            sheet.setClickable(true);
+            sheet.setPadding(dp(c, 16), dp(c, 6), dp(c, 16), dp(c, 16));
+            root.addView(sheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
             LinearLayout grab = vbox(c);
             View handle = new View(c);
-            handle.setBackground(round(0xFF3F4147, dp(c, 3)));
-            LinearLayout.LayoutParams hp = lpMargins(dp(c, 40), dp(c, 5), 0, 0, 0, dp(c, 14));
+            handle.setBackground(round(0xFF48494E, dp(c, 2.5f)));
+            LinearLayout.LayoutParams hp = lpMargins(dp(c, 36), dp(c, 5), 0, 0, 0, dp(c, 14));
             hp.gravity = Gravity.CENTER_HORIZONTAL;
             grab.addView(handle, hp);
 
@@ -91,39 +111,45 @@ final class DcrSheet {
             if (tile != null) header.addView(tile);
             LinearLayout texts = vbox(c);
             texts.setPadding(tile != null ? dp(c, 12) : dp(c, 4), 0, dp(c, 8), 0);
-            TextView t = text(c, title, 21, TEXT, true);
+            TextView t = text(c, title, 20, TEXT, true);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             texts.addView(t);
             if (subtitle != null) {
                 TextView s = text(c, subtitle, 13, TEXT2, false);
-                s.setPadding(0, dp(c, 5), 0, 0);
+                s.setPadding(0, dp(c, 4), 0, 0);
                 texts.addView(s);
             }
             header.addView(texts, weight(1));
             FrameLayout close = new FrameLayout(c);
-            close.setBackground(pressable(round(0xFF2B2D31, dp(c, 18)), dp(c, 18)));
-            IconView x = new IconView(c, IconView.CLOSE, 0xFFB5BAC1);
-            FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(dp(c, 14), dp(c, 14), Gravity.CENTER);
-            close.addView(x, xp);
-            close.setOnClickListener(v -> dialog.dismiss());
-            header.addView(close, lp(dp(c, 36), dp(c, 36)));
+            close.setBackground(round(0xFF2B2C30, dp(c, 15)));
+            IconView x = new IconView(c, IconView.CLOSE, 0xFFA1A5AD);
+            close.addView(x, new FrameLayout.LayoutParams(dp(c, 11), dp(c, 11), Gravity.CENTER));
+            onTap(close, v -> close());
+            header.addView(close, lp(dp(c, 30), dp(c, 30)));
             grab.addView(header);
             sheet.addView(grab);
-            enableSwipeDown(grab);
 
             extra = vbox(c);
-            sheet.addView(extra, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(c, 16), 0, 0));
+            sheet.addView(extra, lpMargins(-1, -2, 0, dp(c, 16), 0, 0));
 
             int screenH = c.getResources().getDisplayMetrics().heightPixels;
-            MaxScroll scroll = new MaxScroll(c, (int) (screenH * 0.72f));
+            maxScrollH = (int) (screenH * 0.70f);
+            scroll = new DragScroll(c, this, maxScrollH);
             body = vbox(c);
-            body.setPadding(0, dp(c, 4), 0, 0);
+            body.setPadding(0, dp(c, 2), 0, dp(c, 4));
             scroll.addView(body);
-            sheet.addView(scroll);
+            sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+            DragHelper drag = new DragHelper(this);
+            grab.setOnTouchListener((v, e) -> drag.onTouch(e));
 
-            dialog.setContentView(sheet);
+            final int padBottom = dp(c, 16);
+            root.setOnApplyWindowInsetsListener((v, ins) -> {
+                sheet.setPadding(sheet.getPaddingLeft(), sheet.getPaddingTop(), sheet.getPaddingRight(),
+                        padBottom + ins.getSystemWindowInsetBottom());
+                return ins;
+            });
+            dialog.setContentView(root);
             ticker = new Runnable() {
                 @Override
                 public void run() {
@@ -148,59 +174,248 @@ final class DcrSheet {
             Window w = dialog.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                w.setGravity(Gravity.BOTTOM);
-                w.setWindowAnimations(android.R.style.Animation_InputMethod);
-                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                w.setDimAmount(0.55f);
+                w.setWindowAnimations(0);
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                w.setStatusBarColor(Color.TRANSPARENT);
+                w.setNavigationBarColor(Color.TRANSPARENT);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    w.setDecorFitsSystemWindows(false);
+                } else {
+                    w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+                }
             }
-            dialog.setCanceledOnTouchOutside(true);
+            sheet.setVisibility(View.INVISIBLE);
             try {
                 dialog.show();
             } catch (Throwable t) {
                 DcrLog.e("sheet show", t);
                 return;
             }
-            if (w != null) w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (w != null) w.setLayout(-1, -1);
             runUpdaters();
             main.postDelayed(ticker, 500);
+            sheet.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    sheet.getViewTreeObserver().removeOnPreDrawListener(this);
+                    sheet.setTranslationY(sheet.getHeight());
+                    sheet.setVisibility(View.VISIBLE);
+                    sheet.animate().translationY(0).setDuration(460).setInterpolator(SPRING).start();
+                    scrim.animate().alpha(1f).setDuration(320).setInterpolator(EASE).start();
+                    return true;
+                }
+            });
+        }
+
+        /** Плавно убрать шторку вниз (как в iOS) и закрыть окно. */
+        void close() {
+            closeWithVelocity(0);
         }
 
         void dismiss() {
-            try {
-                dialog.dismiss();
-            } catch (Throwable ignored) {
-                // окно уже снято
+            close();
+        }
+
+        /** Закрыть, а после анимации выполнить действие (например, открыть другую шторку). */
+        void closeThen(Runnable r) {
+            afterClose = r;
+            close();
+        }
+
+        void closeWithVelocity(float vy) {
+            if (closing) return;
+            closing = true;
+            float dist = Math.max(1, sheet.getHeight() - sheet.getTranslationY());
+            long dur = vy > 0 ? (long) Math.max(140, Math.min(300, dist / vy * 1000f)) : 300;
+            sheet.animate().translationY(sheet.getHeight()).setDuration(dur)
+                    .setInterpolator(vy > 0 ? EASE_OUT : EASE_IN).withEndAction(() -> {
+                        try {
+                            dialog.dismiss();
+                        } catch (Throwable ignored) {
+                            // окно уже снято
+                        }
+                        if (afterClose != null) afterClose.run();
+                    }).start();
+            scrim.animate().alpha(0f).setDuration(dur).setInterpolator(EASE).start();
+        }
+
+        void dragTo(float dy) {
+            float ty = dy >= 0 ? dy : -rubber(-dy);
+            sheet.setTranslationY(ty);
+            scrim.setAlpha(1f - Math.max(0f, Math.min(1f, ty / Math.max(1, sheet.getHeight()))) * 0.9f);
+        }
+
+        private float rubber(float d) {
+            float lim = dp(activity, 24);
+            return lim * (1f - 1f / (d / lim * 0.55f + 1f));
+        }
+
+        void release(float vy) {
+            float ty = sheet.getTranslationY();
+            if (ty > sheet.getHeight() * 0.28f || vy > dp(activity, 900)) {
+                closeWithVelocity(Math.max(vy, dp(activity, 900)));
+            } else {
+                sheet.animate().translationY(0).setDuration(380).setInterpolator(SPRING).start();
+                scrim.animate().alpha(1f).setDuration(250).start();
             }
         }
 
-        /** Потянуть шторку вниз за «ручку» — закрыть, как в iOS. */
-        private void enableSwipeDown(View grab) {
-            final float[] downY = new float[1];
-            grab.setOnTouchListener((v, e) -> {
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downY[0] = e.getRawY();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        sheet.setTranslationY(Math.max(0, e.getRawY() - downY[0]));
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL: {
-                        float dy = e.getRawY() - downY[0];
-                        if (dy > Math.max(dp(activity, 110), sheet.getHeight() * 0.22f)) {
-                            dismiss();
-                        } else {
-                            ValueAnimator an = ValueAnimator.ofFloat(sheet.getTranslationY(), 0);
-                            an.setDuration(160);
-                            an.addUpdateListener(x -> sheet.setTranslationY((Float) x.getAnimatedValue()));
-                            an.start();
-                        }
-                        return true;
-                    }
-                    default:
-                        return false;
+        /** Сменить содержимое с плавной сменой высоты шторки и проявлением. */
+        void swapBody(Runnable rebuild) {
+            int oldH = scroll.getHeight();
+            rebuild.run();
+            if (oldH <= 0 || !dialog.isShowing()) return;
+            int w = scroll.getWidth();
+            scroll.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(maxScrollH, View.MeasureSpec.AT_MOST));
+            int newH = scroll.getMeasuredHeight();
+            body.setAlpha(0f);
+            body.animate().alpha(1f).setDuration(220).setInterpolator(EASE).start();
+            if (newH == oldH) return;
+            ViewGroup.LayoutParams p = scroll.getLayoutParams();
+            p.height = oldH;
+            scroll.setLayoutParams(p);
+            ValueAnimator an = ValueAnimator.ofInt(oldH, newH);
+            an.setDuration(340);
+            an.setInterpolator(EASE_OUT);
+            an.addUpdateListener(x -> {
+                p.height = (Integer) x.getAnimatedValue();
+                scroll.setLayoutParams(p);
+            });
+            an.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(android.animation.Animator animation) {
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    scroll.setLayoutParams(p);
                 }
             });
+            an.start();
+        }
+    }
+
+    /** iOS-подобная «пружина» без отскока. */
+    static final android.view.animation.Interpolator SPRING = new android.view.animation.PathInterpolator(0.16f, 1f, 0.3f, 1f);
+
+    /** Перетаскивание шторки пальцем: следует за пальцем, учитывает скорость броска. */
+    static final class DragHelper {
+        private final Frame f;
+        private float startY;
+        private android.view.VelocityTracker vt;
+
+        DragHelper(Frame f) { this.f = f; }
+
+        boolean onTouch(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startY = e.getRawY();
+                    f.sheet.animate().cancel();
+                    vt = android.view.VelocityTracker.obtain();
+                    track(e);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    track(e);
+                    f.dragTo(e.getRawY() - startY);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    track(e);
+                    float vy = 0;
+                    if (vt != null) {
+                        vt.computeCurrentVelocity(1000);
+                        vy = vt.getYVelocity();
+                        vt.recycle();
+                        vt = null;
+                    }
+                    f.release(vy);
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        void begin(float rawY) {
+            startY = rawY;
+            if (vt == null) vt = android.view.VelocityTracker.obtain();
+        }
+
+        void track(MotionEvent e) {
+            if (vt == null) return;
+            MotionEvent c = MotionEvent.obtain(e);
+            c.setLocation(e.getRawX(), e.getRawY());
+            vt.addMovement(c);
+            c.recycle();
+        }
+    }
+
+    /** Прокрутка, из которой можно потянуть шторку вниз, когда список уже наверху (как в iOS). */
+    static final class DragScroll extends android.widget.ScrollView {
+        private final int maxH;
+        private final DragHelper drag;
+        private final int slop;
+        private float downY;
+        private boolean dragging;
+
+        DragScroll(Context c, Frame f, int maxH) {
+            super(c);
+            this.maxH = maxH;
+            this.drag = new DragHelper(f);
+            this.slop = android.view.ViewConfiguration.get(c).getScaledTouchSlop();
+            setVerticalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            int mode = MeasureSpec.getMode(h);
+            int size = MeasureSpec.getSize(h);
+            if (mode == MeasureSpec.EXACTLY) super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.min(size, maxH), MeasureSpec.EXACTLY));
+            else super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downY = e.getRawY();
+                    dragging = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && getScrollY() <= 0 && e.getRawY() - downY > slop) {
+                        dragging = true;
+                        drag.begin(e.getRawY());
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return super.onInterceptTouchEvent(e);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (!dragging && e.getActionMasked() == MotionEvent.ACTION_MOVE && getScrollY() <= 0
+                    && e.getRawY() - downY > slop) {
+                dragging = true;
+                drag.begin(e.getRawY());
+            }
+            if (dragging) {
+                drag.track(e);
+                if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    dragging = false;
+                    MotionEvent up = MotionEvent.obtain(e);
+                    drag.onTouch(up);
+                    up.recycle();
+                } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    drag.onTouch(e);
+                }
+                return true;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) downY = e.getRawY();
+            return super.onTouchEvent(e);
         }
     }
 
@@ -228,79 +443,126 @@ final class DcrSheet {
                 "klounnii", "запись · голос · звуки · логи");
         openMain = f.dialog;
 
-        // Сегментированные вкладки.
-        LinearLayout seg = hbox(a);
-        seg.setBackground(round(SEGMENT, dp(a, 16)));
-        int sp = dp(a, 4);
+        final boolean[] thumbMoving = {false};
+        // Сегментированные вкладки: белая плашка плавно переезжает под выбранную вкладку (как UISegmentedControl).
+        FrameLayout seg = new FrameLayout(a);
+        seg.setBackground(round(SEGMENT, dp(a, 15)));
+        int sp = dp(a, 3);
         seg.setPadding(sp, sp, sp, sp);
+        seg.setClipChildren(false);
+        seg.setClipToPadding(false);
+        View thumb = new View(a);
+        thumb.setBackground(round(Color.WHITE, dp(a, 12)));
+        thumb.setElevation(dp(a, 2));
+        seg.addView(thumb, new FrameLayout.LayoutParams(0, -1));
+        LinearLayout segRow = hbox(a);
+        segRow.setClipChildren(false);
+        seg.addView(segRow, new FrameLayout.LayoutParams(-1, -2));
         String[] names = {"Запись", "Голос", "Звуки", "Ещё"};
         int[] icons = {IconView.TARGET, IconView.WAVE, IconView.NOTE, IconView.MORE};
-        List<LinearLayout> tabViews = new ArrayList<>();
+        List<FrameLayout> cells = new ArrayList<>();
         List<IconView> tabIcons = new ArrayList<>();
         List<TextView> tabLabels = new ArrayList<>();
         TextView badge = text(a, "", 11, Color.WHITE, true);
         badge.setGravity(Gravity.CENTER);
-        badge.setBackground(round(RED, dp(a, 9)));
-        badge.setMinWidth(dp(a, 18));
+        badge.setBackground(roundStroke(RED, dp(a, 9), dp(a, 2), BG));
+        badge.setMinWidth(dp(a, 20));
         badge.setPadding(dp(a, 5), 0, dp(a, 5), 0);
         badge.setVisibility(View.GONE);
+        badge.setElevation(dp(a, 3));
 
-        final Runnable[] select = new Runnable[1];
         final int[] current = {lastTab};
+        final java.util.function.BiConsumer<Integer, Boolean> select[] = new java.util.function.BiConsumer[1];
         for (int i = 0; i < names.length; i++) {
             FrameLayout cell = new FrameLayout(a);
+            cell.setClipChildren(false);
             LinearLayout tab = hbox(a);
             tab.setGravity(Gravity.CENTER);
-            tab.setMinimumHeight(dp(a, 40));
-            tab.setPadding(dp(a, 4), dp(a, 8), dp(a, 4), dp(a, 8));
+            tab.setMinimumHeight(dp(a, 38));
+            tab.setPadding(dp(a, 2), dp(a, 8), dp(a, 2), dp(a, 8));
             IconView iv = new IconView(a, icons[i], TEXT);
-            tab.addView(iv, lpMargins(dp(a, 15), dp(a, 15), 0, 0, dp(a, 6), 0));
+            tab.addView(iv, lpMargins(dp(a, 14), dp(a, 14), 0, 0, dp(a, 5), 0));
             TextView tl = text(a, names[i], 14, TEXT, true);
             tl.setSingleLine(true);
             tab.addView(tl);
-            cell.addView(tab, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            cell.addView(tab, new FrameLayout.LayoutParams(-1, -2));
             if (i == names.length - 1) {
-                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 18), Gravity.TOP | Gravity.END);
-                bp.setMargins(0, -dp(a, 2), dp(a, 2), 0);
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, dp(a, 20), Gravity.TOP | Gravity.END);
+                bp.setMargins(0, -dp(a, 10), -dp(a, 6), 0);
                 cell.addView(badge, bp);
-                cell.setClipChildren(false);
             }
             final int idx = i;
-            tab.setOnClickListener(v -> {
+            cell.setOnClickListener(v -> {
+                if (current[0] == idx) return;
                 current[0] = idx;
                 lastTab = idx;
-                select[0].run();
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                select[0].accept(idx, true);
             });
-            seg.addView(cell, weight(1));
-            tabViews.add(tab);
+            segRow.addView(cell, weight(1));
+            cells.add(cell);
             tabIcons.add(iv);
             tabLabels.add(tl);
         }
-        seg.setClipChildren(false);
-        f.extra.addView(seg, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(a, 12)));
+        segRow.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            View cell = cells.get(current[0]);
+            ViewGroup.LayoutParams p = thumb.getLayoutParams();
+            if (p.width != cell.getWidth()) {
+                p.width = cell.getWidth();
+                thumb.setLayoutParams(p);
+            }
+            if (!thumbMoving[0]) thumb.setTranslationX(cell.getLeft());
+        });
+        f.extra.setClipChildren(false);
+        f.sheet.setClipChildren(false);
+        f.extra.addView(seg, lpMargins(-1, -2, 0, 0, 0, dp(a, 14)));
 
-        select[0] = () -> {
-            for (int i = 0; i < tabViews.size(); i++) {
-                boolean on = i == current[0];
-                tabViews.get(i).setBackground(on ? round(Color.WHITE, dp(a, 12)) : null);
-                tabIcons.get(i).setColor(on ? Color.BLACK : TEXT);
-                tabLabels.get(i).setTextColor(on ? Color.BLACK : TEXT);
+        final int[] colorNow = new int[names.length];
+        select[0] = (idx, animate) -> {
+            for (int i = 0; i < cells.size(); i++) {
+                final int ti = i;
+                int from = colorNow[i] == 0 ? TEXT : colorNow[i];
+                int to = i == idx ? Color.BLACK : TEXT;
+                colorNow[i] = to;
+                if (!animate) {
+                    tabIcons.get(i).setColor(to);
+                    tabLabels.get(i).setTextColor(to);
+                } else if (from != to) {
+                    ValueAnimator ca = ValueAnimator.ofFloat(0f, 1f);
+                    ca.setDuration(260);
+                    ca.addUpdateListener(x -> {
+                        int c = lerpColor(from, to, (Float) x.getAnimatedValue());
+                        tabIcons.get(ti).setColor(c);
+                        tabLabels.get(ti).setTextColor(c);
+                    });
+                    ca.start();
+                }
             }
-            f.updaters.clear();
-            f.body.removeAllViews();
-            soundsChanged = null;
-            switch (current[0]) {
-                case 1: buildVoiceTab(f); break;
-                case 2: buildSoundsTab(f); break;
-                case 3: buildMoreTab(f); break;
-                default: buildRecordTab(f); break;
+            View target = cells.get(idx);
+            if (animate) {
+                thumbMoving[0] = true;
+                thumb.animate().translationX(target.getLeft()).setDuration(340).setInterpolator(SPRING)
+                        .withEndAction(() -> thumbMoving[0] = false).start();
+            } else {
+                thumb.setTranslationX(target.getLeft());
             }
-            f.runUpdaters();
+            Runnable rebuild = () -> {
+                f.updaters.clear();
+                f.body.removeAllViews();
+                f.scroll.scrollTo(0, 0);
+                soundsChanged = null;
+                switch (idx) {
+                    case 1: buildVoiceTab(f); break;
+                    case 2: buildSoundsTab(f); break;
+                    case 3: buildMoreTab(f); break;
+                    default: buildRecordTab(f); break;
+                }
+                f.runUpdaters();
+            };
+            if (animate) f.swapBody(rebuild);
+            else rebuild.run();
         };
-        select[0].run();
+        select[0].accept(current[0], false);
 
         f.dialog.setOnDismissListener(d -> {
             if (openMain == f.dialog) openMain = null;
@@ -340,7 +602,11 @@ final class DcrSheet {
         chips.addView(hook, lpMargins(-2, -2, 0, 0, dp(a, 8), 0));
         chips.addView(voices, lpMargins(-2, -2, 0, 0, dp(a, 8), 0));
         chips.addView(mic);
-        body.addView(chips, lpMargins(-1, -2, 0, 0, 0, dp(a, 12)));
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(a);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        chipScroll.addView(chips);
+        body.addView(chipScroll, lpMargins(-1, -2, 0, 0, 0, dp(a, 12)));
         f.updaters.add(() -> {
             DcrAudioHook.Stats st = DcrAudioHook.getStats();
             setStatus(hook, "Хук", st.hooksInstalled ? GREEN : RED);
@@ -352,11 +618,11 @@ final class DcrSheet {
 
         // Записать звонок (MP4).
         LinearLayout recCard = card(a);
-        Row rec = row(a, tile(a, RED, IconView.RECORD, Color.WHITE, 46), "Записать звонок",
+        Row rec = row(a, tile(a, RED, IconView.RECORD, Color.WHITE, 44), "Записать звонок",
                 "MP4 как на ПК: все демки, участники, кто говорит, дата и время", chevron(a));
         recCard.addView(rec.root);
         recCard.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
-        recCard.setOnClickListener(v -> {
+        onTap(recCard, v -> {
             if (eng.activeMode() == DcrRecorderEngine.MODE_SCREEN) {
                 stopAndShow(a);
             } else if (eng.activeMode() == DcrRecorderEngine.MODE_VOICE) {
@@ -421,16 +687,16 @@ final class DcrSheet {
 
         // Окно войса.
         LinearLayout winCard = card(a);
-        Switch winSw = toggle(a, DcrPrefs.voiceWindow());
-        Row win = row(a, tile(a, Color.WHITE, IconView.WINDOW, Color.BLACK, 46), "Окно войса",
+        IosSwitch winSw = toggle(a, DcrPrefs.voiceWindow());
+        Row win = row(a, tile(a, Color.WHITE, IconView.WINDOW, Color.BLACK, 44), "Окно войса",
                 "Откроется само, когда выйдешь из Discord во время звонка", winSw);
         winCard.addView(win.root);
-        winSw.setOnCheckedChangeListener((b, on) -> {
+        winSw.setOnChange(on -> {
             DcrPrefs.setVoiceWindow(on);
             if (on && !DcrVoiceWindow.canDraw(a)) requestOverlayPermission(a);
             f.runUpdaters();
         });
-        winCard.setOnClickListener(v -> {
+        onTap(winCard, v -> {
             if (DcrPrefs.voiceWindow() && !DcrVoiceWindow.canDraw(a)) requestOverlayPermission(a);
             else winSw.toggle();
         });
@@ -456,22 +722,18 @@ final class DcrSheet {
         Activity a = f.activity;
         DcrRecorderEngine eng = DcrRecorderEngine.get();
         LinearLayout card = card(a);
-        Row head = row(a, tile(a, YELLOW, IconView.HISTORY, Color.BLACK, 46), "Откат",
+        Row head = row(a, tile(a, YELLOW, IconView.HISTORY, Color.BLACK, 44), "Откат",
                 "пишется само во время звонка, до 45 мин · видео как на ПК", null);
         card.addView(head.root);
 
         LinearLayout sliderRow = hbox(a);
-        SeekBar bar = new SeekBar(a);
-        bar.setMax(REPLAY_STEPS_LEN - 1);
-        bar.setProgressTintList(ColorStateList.valueOf(YELLOW));
-        bar.setThumbTintList(ColorStateList.valueOf(YELLOW));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF4E5058));
+        IosSlider bar = new IosSlider(a, REPLAY_STEPS_LEN);
         sliderRow.addView(bar, weight(1));
         TextView value = text(a, "", 16, YELLOW, true);
-        value.setGravity(Gravity.END);
-        value.setMinWidth(dp(a, 64));
+        value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        value.setMinWidth(dp(a, 62));
         sliderRow.addView(value);
-        card.addView(sliderRow, lpMargins(-1, -2, -dp(a, 6), dp(a, 14), 0, 0));
+        card.addView(sliderRow, lpMargins(-1, -2, 0, dp(a, 10), 0, 0));
 
         LinearLayout chips = hbox(a);
         List<TextView> chipViews = new ArrayList<>();
@@ -493,45 +755,60 @@ final class DcrSheet {
         LinearLayout save = bigButton(a, IconView.DOWNLOAD, "Пока нечего сохранять", YELLOW, Color.BLACK);
         card.addView(save, lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
 
+        final boolean[] first = {true};
         Runnable refreshPick = () -> {
             int cur = DcrPrefs.replayMinutes();
             for (int i = 0; i < chipViews.size(); i++) {
                 boolean on = DcrPrefs.REPLAY_STEPS[i] == cur;
                 TextView c = chipViews.get(i);
-                c.setBackground(round(on ? YELLOW : CHIP, dp(a, 12)));
-                c.setTextColor(on ? Color.BLACK : TEXT);
-                if (on && bar.getProgress() != i) bar.setProgress(i);
+                int bgTo = on ? YELLOW : CHIP;
+                int fgTo = on ? Color.BLACK : TEXT;
+                GradientDrawable g = c.getBackground() instanceof GradientDrawable
+                        ? (GradientDrawable) c.getBackground() : null;
+                Object prev = c.getTag();
+                if (g == null) {
+                    g = round(bgTo, dp(a, 12));
+                    c.setBackground(g);
+                    c.setTextColor(fgTo);
+                } else if (prev == null || (Integer) prev != bgTo) {
+                    final GradientDrawable gg = g;
+                    final int bgFrom = prev == null ? bgTo : (Integer) prev;
+                    final int fgFrom = bgFrom == YELLOW ? Color.BLACK : TEXT;
+                    ValueAnimator ca = ValueAnimator.ofFloat(0f, 1f);
+                    ca.setDuration(220);
+                    ca.addUpdateListener(x -> {
+                        float t = (Float) x.getAnimatedValue();
+                        gg.setColor(lerpColor(bgFrom, bgTo, t));
+                        c.setTextColor(lerpColor(fgFrom, fgTo, t));
+                    });
+                    ca.start();
+                }
+                c.setTag(bgTo);
+                if (on && bar.index() != i) bar.setIndex(i, !first[0]);
             }
+            first[0] = false;
             value.setText(cur + " мин");
         };
         for (int i = 0; i < chipViews.size(); i++) {
             final int m = DcrPrefs.REPLAY_STEPS[i];
-            chipViews.get(i).setOnClickListener(v -> {
+            onTap(chipViews.get(i), v -> {
                 DcrPrefs.setReplayMinutes(m);
                 eng.onReplayMinutesChanged();
                 refreshPick.run();
                 f.runUpdaters();
             });
         }
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (!user) return;
-                DcrPrefs.setReplayMinutes(DcrPrefs.REPLAY_STEPS[Math.max(0, Math.min(p, REPLAY_STEPS_LEN - 1))]);
-                refreshPick.run();
-            }
-
-            @Override public void onStartTrackingTouch(SeekBar s) { }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
+        bar.setOnChange((idx, done) -> {
+            DcrPrefs.setReplayMinutes(DcrPrefs.REPLAY_STEPS[idx]);
+            refreshPick.run();
+            if (done) {
                 eng.onReplayMinutesChanged();
                 f.runUpdaters();
             }
         });
         refreshPick.run();
 
-        save.setOnClickListener(v -> {
+        onTap(save, v -> {
             if (eng.isReplaySaving()) return;
             if (eng.replayAvailableSec() <= 0) {
                 toast(a, DcrPrefs.replayEnabled()
@@ -575,11 +852,11 @@ final class DcrSheet {
 
     private static LinearLayout savedCard(Activity a) {
         LinearLayout card = card(a);
-        Row r = row(a, tile(a, FOLDER_BG, IconView.FOLDER, YELLOW, 46), "Сохранённые записи",
+        Row r = row(a, tile(a, FOLDER_BG, IconView.FOLDER, YELLOW, 44), "Сохранённые записи",
                 "Загрузки/" + DcrRecordingStore.FOLDER, chevron(a));
         card.addView(r.root);
         card.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
-        card.setOnClickListener(v -> showRecordings(a));
+        onTap(card, v -> showRecordings(a));
         return card;
     }
 
@@ -633,7 +910,7 @@ final class DcrSheet {
             d.setPadding(0, dp(a, 6), 0, 0);
             cell.addView(d);
             final int preset = p;
-            cell.setOnClickListener(v -> {
+            onTap(cell, v -> {
                 DcrAudioHook.setVoiceFxPreset(preset);
                 DcrPrefs.saveFxPreset(preset);
                 DcrOverlay.refreshPills();
@@ -669,20 +946,20 @@ final class DcrSheet {
         LinearLayout body = f.body;
 
         LinearLayout modes = card(a);
-        Switch rep = toggle(a, DcrAudioHook.getSoundpadReplaceMic());
+        IosSwitch rep = toggle(a, DcrAudioHook.getSoundpadReplaceMic());
         Row r1 = row(a, null, "Заменять микрофон", "Вкл — слышно только звук. Выкл — звук поверх голоса", rep);
         modes.addView(r1.root);
         View div = new View(a);
         div.setBackgroundColor(CARD_STROKE);
         modes.addView(div, lpMargins(-1, dp(a, 1), 0, dp(a, 12), 0, dp(a, 12)));
-        Switch mon = toggle(a, DcrAudioHook.getSoundpadLocalMonitor());
+        IosSwitch mon = toggle(a, DcrAudioHook.getSoundpadLocalMonitor());
         Row r2 = row(a, null, "Слышать самому", "Звук играет и у тебя в динамике", mon);
         modes.addView(r2.root);
-        rep.setOnCheckedChangeListener((b, on) -> {
+        rep.setOnChange(on -> {
             DcrAudioHook.setSoundpadReplaceMic(on);
             DcrPrefs.saveSoundpad(on, DcrAudioHook.getSoundpadLocalMonitor());
         });
-        mon.setOnCheckedChangeListener((b, on) -> {
+        mon.setOnChange(on -> {
             DcrAudioHook.setSoundpadLocalMonitor(on);
             DcrPrefs.saveSoundpad(DcrAudioHook.getSoundpadReplaceMic(), on);
         });
@@ -698,8 +975,8 @@ final class DcrSheet {
         btns.addView(add, l1);
         btns.addView(stop, l2);
         body.addView(btns, lpMargins(-1, -2, 0, 0, 0, dp(a, 4)));
-        add.setOnClickListener(v -> DcrOverlay.pickAudio(a));
-        stop.setOnClickListener(v -> {
+        onTap(add, v -> DcrOverlay.pickAudio(a));
+        onTap(stop, v -> {
             DcrAudioHook.stopSoundpad();
             f.runUpdaters();
         });
@@ -735,7 +1012,7 @@ final class DcrSheet {
                     r.title.setTextSize(15);
                     c.addView(r.root);
                     c.setBackground(pressable(roundStroke(CARD, dp(a, 18), dp(a, 1), CARD_STROKE), dp(a, 18)));
-                    c.setOnClickListener(v -> new Thread(() -> {
+                    onTap(c, v -> new Thread(() -> {
                         try {
                             DcrAudioHook.playSoundpadFile(clip);
                             main.post(f::runUpdaters);
@@ -770,20 +1047,20 @@ final class DcrSheet {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
 
         LinearLayout opts = card(a);
-        Switch micSw = toggle(a, eng.includeMicrophone);
+        IosSwitch micSw = toggle(a, eng.includeMicrophone);
         opts.addView(row(a, tile(a, BLURPLE, IconView.MIC, Color.WHITE, 40), "Мой микрофон в записи",
                 "Твой голос попадёт в запись и откат", micSw).root);
-        micSw.setOnCheckedChangeListener((b, on) -> {
+        micSw.setOnChange(on -> {
             eng.includeMicrophone = on;
             DcrPrefs.setIncludeMic(on);
         });
         View div = new View(a);
         div.setBackgroundColor(CARD_STROKE);
         opts.addView(div, lpMargins(-1, dp(a, 1), 0, dp(a, 12), 0, dp(a, 12)));
-        Switch repSw = toggle(a, DcrPrefs.replayEnabled());
+        IosSwitch repSw = toggle(a, DcrPrefs.replayEnabled());
         opts.addView(row(a, tile(a, YELLOW, IconView.HISTORY, Color.BLACK, 40), "Откат во время звонка",
                 "Последние минуты звонка всегда можно сохранить", repSw).root);
-        repSw.setOnCheckedChangeListener((b, on) -> DcrPrefs.setReplayEnabled(on));
+        repSw.setOnChange(on -> DcrPrefs.setReplayEnabled(on));
         body.addView(opts, cardLp(a));
 
         // Только звук (WAV).
@@ -792,7 +1069,7 @@ final class DcrSheet {
                 "WAV без сжатия: все участники + ты", chevron(a));
         wavCard.addView(wav.root);
         wavCard.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
-        wavCard.setOnClickListener(v -> {
+        onTap(wavCard, v -> {
             if (eng.activeMode() == DcrRecorderEngine.MODE_VOICE) {
                 stopAndShow(a);
             } else if (eng.activeMode() == DcrRecorderEngine.MODE_SCREEN) {
@@ -823,7 +1100,7 @@ final class DcrSheet {
         clr.addView(row(a, tile(a, 0xFF3A1E20, IconView.TRASH, RED, 40), "Очистить откат",
                 "Удалить накопленные минуты звонка", null).root);
         clr.setBackground(pressable(roundStroke(CARD, dp(a, 20), dp(a, 1), CARD_STROKE), dp(a, 20)));
-        clr.setOnClickListener(v -> confirm(a, "Очистить откат?", "Накопленные минуты будут удалены",
+        onTap(clr, v -> confirm(a, "Очистить откат?", "Накопленные минуты будут удалены",
                 "Очистить", () -> eng.clearReplay(() -> toast(a, "Откат очищен"))));
         body.addView(clr, cardLp(a));
 
@@ -872,7 +1149,7 @@ final class DcrSheet {
             for (int i = lines.size() - 1; i >= from; i--) sb.append(lines.get(i)).append('\n');
             lt.setText(sb.length() == 0 ? "пусто" : sb.toString().trim());
         });
-        copy.setOnClickListener(v -> {
+        onTap(copy, v -> {
             StringBuilder sb = new StringBuilder();
             for (String s : DcrLog.snapshot()) sb.append(s).append('\n');
             ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -891,7 +1168,7 @@ final class DcrSheet {
         t.setPadding(dp(a, 4), 0, dp(a, 4), dp(a, 14));
         f.body.addView(t);
         LinearLayout ok = bigButton(a, 0, "Понятно", CHIP, TEXT);
-        ok.setOnClickListener(v -> f.dismiss());
+        onTap(ok, v -> f.dismiss());
         f.body.addView(ok);
         f.show();
     }
@@ -900,13 +1177,10 @@ final class DcrSheet {
         if (a == null || a.isFinishing()) return;
         Frame f = new Frame(a, null, title, text);
         LinearLayout yes = bigButton(a, IconView.TRASH, action, RED, Color.WHITE);
-        yes.setOnClickListener(v -> {
-            f.dismiss();
-            onYes.run();
-        });
+        onTap(yes, v -> f.closeThen(onYes));
         f.body.addView(yes, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
         LinearLayout no = bigButton(a, 0, "Отмена", CHIP, TEXT);
-        no.setOnClickListener(v -> f.dismiss());
+        onTap(no, v -> f.dismiss());
         f.body.addView(no);
         f.show();
     }
@@ -937,13 +1211,13 @@ final class DcrSheet {
         c.addView(r.root);
         f.body.addView(c, cardLp(a));
         LinearLayout share = bigButton(a, IconView.SHARE, "Поделиться", BLURPLE, Color.WHITE);
-        share.setOnClickListener(v -> startSafely(a, DcrRecordingStore.shareIntent(item)));
+        onTap(share, v -> startSafely(a, DcrRecordingStore.shareIntent(item)));
         f.body.addView(share, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
         LinearLayout open = bigButton(a, IconView.PLAY, "Открыть", CHIP, TEXT);
-        open.setOnClickListener(v -> startSafely(a, DcrRecordingStore.openIntent(item)));
+        onTap(open, v -> startSafely(a, DcrRecordingStore.openIntent(item)));
         f.body.addView(open, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
         LinearLayout done = bigButton(a, 0, "Готово", CHIP, TEXT2);
-        done.setOnClickListener(v -> f.dismiss());
+        onTap(done, v -> f.dismiss());
         f.body.addView(done);
         f.show();
     }
@@ -979,7 +1253,7 @@ final class DcrSheet {
                     r.title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                     c.addView(r.root);
                     c.setBackground(pressable(roundStroke(CARD, dp(a, 18), dp(a, 1), CARD_STROKE), dp(a, 18)));
-                    c.setOnClickListener(v -> itemActions(a, it, reload[0]));
+                    onTap(c, v -> itemActions(a, it, reload[0]));
                     f.body.addView(c, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
                 }
             });
@@ -991,28 +1265,25 @@ final class DcrSheet {
         Frame f = new Frame(a, itemTile(a, it, 44), it.name,
                 String.format(Locale.US, "%.1f МБ", it.size / (1024.0 * 1024.0)));
         LinearLayout share = bigButton(a, IconView.SHARE, "Поделиться / отправить", BLURPLE, Color.WHITE);
-        share.setOnClickListener(v -> {
+        onTap(share, v -> {
             f.dismiss();
             startSafely(a, DcrRecordingStore.shareIntent(it));
         });
         f.body.addView(share, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
         LinearLayout open = bigButton(a, IconView.PLAY, "Открыть", CHIP, TEXT);
-        open.setOnClickListener(v -> {
+        onTap(open, v -> {
             f.dismiss();
             startSafely(a, DcrRecordingStore.openIntent(it));
         });
         f.body.addView(open, lpMargins(-1, -2, 0, 0, 0, dp(a, 8)));
         LinearLayout del = bigButton(a, IconView.TRASH, "Удалить", 0xFF3A1E20, RED);
-        del.setOnClickListener(v -> {
-            f.dismiss();
-            confirm(a, "Удалить запись?", it.name, "Удалить", () -> new Thread(() -> {
+        onTap(del, v -> f.closeThen(() -> confirm(a, "Удалить запись?", it.name, "Удалить", () -> new Thread(() -> {
                 boolean ok = DcrRecordingStore.delete(a.getApplicationContext(), it);
                 main.post(() -> {
                     if (!ok) toast(a, "Не удалось удалить");
                     reload.run();
                 });
-            }, "dcr-delete").start());
-        });
+            }, "dcr-delete").start())));
         f.body.addView(del);
         f.show();
     }

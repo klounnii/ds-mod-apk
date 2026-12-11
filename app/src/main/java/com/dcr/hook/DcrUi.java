@@ -10,7 +10,9 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.animation.ValueAnimator;
+import android.view.MotionEvent;
+import android.view.animation.PathInterpolator;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -18,7 +20,6 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 /**
@@ -60,9 +61,39 @@ final class DcrUi {
         return g;
     }
 
-    /** Фон с откликом на нажатие. */
+    /** iOS-кривые анимаций. */
+    static final PathInterpolator EASE_OUT = new PathInterpolator(0.2f, 0.9f, 0.1f, 1f);   // выезд шторки
+    static final PathInterpolator EASE_IN = new PathInterpolator(0.4f, 0f, 1f, 1f);        // уход
+    static final PathInterpolator EASE = new PathInterpolator(0.25f, 0.1f, 0.25f, 1f);     // обычная
+
+    /** Фон кнопки (отклик — анимацией, как в iOS, без «волны» Android). */
     static Drawable pressable(Drawable content, float radiusPx) {
-        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, round(Color.WHITE, radiusPx));
+        return content;
+    }
+
+    /** Нажатие как в iOS: элемент слегка уменьшается и тускнеет, потом плавно возвращается. */
+    static void pressFx(View v) {
+        v.setOnTouchListener((view, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    view.animate().scaleX(0.97f).scaleY(0.97f).alpha(0.72f).setDuration(110)
+                            .setInterpolator(EASE).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    view.animate().scaleX(1f).scaleY(1f).alpha(view.isEnabled() ? 1f : 0.6f).setDuration(260)
+                            .setInterpolator(EASE_OUT).start();
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    static void onTap(View v, View.OnClickListener l) {
+        pressFx(v);
+        v.setOnClickListener(l);
     }
 
     static TextView text(Context c, String s, float sp, int color, boolean bold) {
@@ -71,7 +102,7 @@ final class DcrUi {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
-        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        if (bold) t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         return t;
     }
 
@@ -168,13 +199,215 @@ final class DcrUi {
         return iv;
     }
 
-    static Switch toggle(Context c, boolean on) {
-        Switch sw = new Switch(c);
-        sw.setChecked(on);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        sw.setThumbTintList(new ColorStateList(states, new int[]{Color.WHITE, 0xFFB5BAC1}));
-        sw.setTrackTintList(new ColorStateList(states, new int[]{GREEN, 0xFF4E5058}));
+    static IosSwitch toggle(Context c, boolean on) {
+        IosSwitch sw = new IosSwitch(c);
+        sw.setChecked(on, false);
         return sw;
+    }
+
+    static int lerpColor(int a, int b, float t) {
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF, aa = a >>> 24;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF, ba = b >>> 24;
+        return ((int) (aa + (ba - aa) * t) << 24) | ((int) (ar + (br - ar) * t) << 16)
+                | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
+    }
+
+    /** Переключатель как UISwitch: 51×31, зелёная дорожка, белый круг с тенью, плавный ход. */
+    static final class IosSwitch extends View {
+        interface OnChange { void changed(boolean on); }
+
+        static final int ON = 0xFF30D158;
+        static final int OFF = 0xFF39393D;
+        private boolean checked;
+        private float pos;
+        private float press;
+        private ValueAnimator anim;
+        private OnChange listener;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+
+        IosSwitch(Context c) {
+            super(c);
+            knob.setColor(Color.WHITE);
+            knob.setShadowLayer(dp(c, 2.5f), 0, dp(c, 1.5f), 0x40000000);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+            setClickable(true);
+            setOnClickListener(v -> toggle());
+            setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) animPress(1f);
+                else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) animPress(0f);
+                return false;
+            });
+        }
+
+        private void animPress(float to) {
+            ValueAnimator a = ValueAnimator.ofFloat(press, to);
+            a.setDuration(180);
+            a.setInterpolator(EASE);
+            a.addUpdateListener(x -> {
+                press = (Float) x.getAnimatedValue();
+                invalidate();
+            });
+            a.start();
+        }
+
+        void setOnChange(OnChange l) { listener = l; }
+
+        boolean isChecked() { return checked; }
+
+        void toggle() {
+            setChecked(!checked, true);
+            if (listener != null) listener.changed(checked);
+        }
+
+        void setChecked(boolean on, boolean animate) {
+            checked = on;
+            if (anim != null) anim.cancel();
+            float to = on ? 1f : 0f;
+            if (!animate) {
+                pos = to;
+                invalidate();
+                return;
+            }
+            anim = ValueAnimator.ofFloat(pos, to);
+            anim.setDuration(280);
+            anim.setInterpolator(EASE_OUT);
+            anim.addUpdateListener(x -> {
+                pos = (Float) x.getAnimatedValue();
+                invalidate();
+            });
+            anim.start();
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            setMeasuredDimension(dp(getContext(), 51) + dp(getContext(), 4), dp(getContext(), 31) + dp(getContext(), 4));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float inset = dp(getContext(), 2);
+            float w = dp(getContext(), 51);
+            float h = dp(getContext(), 31);
+            r.set(inset, inset, inset + w, inset + h);
+            p.setColor(lerpColor(OFF, ON, pos));
+            c.drawRoundRect(r, h / 2, h / 2, p);
+            float m = dp(getContext(), 2);
+            float kr = (h - m * 2) / 2;
+            float stretch = dp(getContext(), 6) * press;
+            float minX = inset + m + kr;
+            float maxX = inset + w - m - kr;
+            float cx = minX + (maxX - minX) * pos;
+            float left = cx - kr - stretch * pos;
+            float right = cx + kr + stretch * (1 - pos);
+            r.set(left, inset + m, right, inset + m + kr * 2);
+            c.drawRoundRect(r, kr, kr, knob);
+        }
+    }
+
+    /** Ползунок как UISlider: тонкая дорожка, белый круглый бегунок, щёлкает по шагам. */
+    static final class IosSlider extends View {
+        interface OnChange { void changed(int index, boolean done); }
+
+        private final int steps;
+        private float pos;      // 0..steps-1
+        private int index;
+        private int fillColor = YELLOW;
+        private OnChange listener;
+        private ValueAnimator anim;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+
+        IosSlider(Context c, int steps) {
+            super(c);
+            this.steps = Math.max(2, steps);
+            knob.setColor(Color.WHITE);
+            knob.setShadowLayer(dp(c, 3), 0, dp(c, 2), 0x55000000);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+        }
+
+        void setOnChange(OnChange l) { listener = l; }
+
+        int index() { return index; }
+
+        void setIndex(int i, boolean animate) {
+            i = Math.max(0, Math.min(steps - 1, i));
+            index = i;
+            if (anim != null) anim.cancel();
+            if (!animate) {
+                pos = i;
+                invalidate();
+                return;
+            }
+            anim = ValueAnimator.ofFloat(pos, i);
+            anim.setDuration(260);
+            anim.setInterpolator(EASE_OUT);
+            anim.addUpdateListener(x -> {
+                pos = (Float) x.getAnimatedValue();
+                invalidate();
+            });
+            anim.start();
+        }
+
+        private float knobR() { return dp(getContext(), 14); }
+
+        private float trackL() { return getPaddingLeft() + knobR(); }
+
+        private float trackR() { return getWidth() - getPaddingRight() - knobR(); }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            setMeasuredDimension(MeasureSpec.getSize(w), dp(getContext(), 40));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getX();
+            float f = (x - trackL()) / Math.max(1f, trackR() - trackL());
+            float v = Math.max(0, Math.min(steps - 1, f * (steps - 1)));
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    if (anim != null) anim.cancel();
+                    // fallthrough
+                case MotionEvent.ACTION_MOVE: {
+                    pos = v;
+                    int i = Math.round(v);
+                    if (i != index) {
+                        index = i;
+                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                        if (listener != null) listener.changed(index, false);
+                    }
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    setIndex(Math.round(v), true);
+                    if (listener != null) listener.changed(index, true);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cy = getHeight() / 2f;
+            float th = dp(getContext(), 4);
+            float l = trackL();
+            float rr = trackR();
+            float kx = l + (rr - l) * (pos / (steps - 1));
+            p.setColor(0xFF3A3A3C);
+            r.set(l - th / 2, cy - th / 2, rr + th / 2, cy + th / 2);
+            c.drawRoundRect(r, th / 2, th / 2, p);
+            p.setColor(fillColor);
+            r.set(l - th / 2, cy - th / 2, kx, cy + th / 2);
+            c.drawRoundRect(r, th / 2, th / 2, p);
+            c.drawCircle(kx, cy, knobR(), knob);
+        }
     }
 
     static TextView sectionHeader(Context c, String s) {
@@ -205,7 +438,8 @@ final class DcrUi {
         b.setGravity(Gravity.CENTER);
         b.setMinimumHeight(dp(c, 50));
         b.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
-        b.setBackground(pressable(round(bg, dp(c, 16)), dp(c, 16)));
+        b.setBackground(round(bg, dp(c, 16)));
+        pressFx(b);
         if (icon != 0) {
             IconView iv = new IconView(c, icon, fg);
             b.addView(iv, lpMargins(dp(c, 18), dp(c, 18), 0, 0, dp(c, 8), 0));
@@ -218,7 +452,8 @@ final class DcrUi {
 
     static void setBigButton(LinearLayout b, String label, int bg, int fg) {
         Context c = b.getContext();
-        b.setBackground(pressable(round(bg, dp(c, 16)), dp(c, 16)));
+        if (b.getBackground() instanceof GradientDrawable) ((GradientDrawable) b.getBackground()).setColor(bg);
+        else b.setBackground(round(bg, dp(c, 16)));
         for (int i = 0; i < b.getChildCount(); i++) {
             View v = b.getChildAt(i);
             if (v instanceof TextView) {

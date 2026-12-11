@@ -1,0 +1,37 @@
+name: UI screenshots
+
+# Рендерит меню мода в PNG (Robolectric) и выкладывает в пре-релиз «ui-shots» — проверка дизайна без телефона.
+on:
+  push:
+    branches: [ main, 'claude/**' ]
+    paths: [ 'app/src/main/java/com/dcr/hook/**', 'tools/ui-shots/**', '.github/workflows/ui-shots.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ui-shots
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Render
+        run: ./gradlew -p tools/ui-shots test --no-daemon
+      - name: Publish shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la tools/ui-shots/shots
+          gh release delete ui-shots --yes --cleanup-tag 2>/dev/null || true
+          gh release create ui-shots tools/ui-shots/shots/*.png --target "$GITHUB_SHA" \
+            --title "UI screenshots (${GITHUB_SHA::7})" --notes "Рендер меню мода (Robolectric)." \
+            --prerelease --latest=false

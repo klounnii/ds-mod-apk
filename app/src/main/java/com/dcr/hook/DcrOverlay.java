@@ -25,6 +25,7 @@ import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -53,12 +54,9 @@ public final class DcrOverlay {
     private DcrOverlay() {}
 
     static final int REQ_PICK_AUDIO = 0x4DC5;
-    private static final int COLOR_IDLE = 0xF01E1F22;
-    private static final int COLOR_REC = Color.argb(240, 224, 46, 56);
-    private static final int COLOR_FX = Color.argb(240, 140, 61, 224);
 
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final Map<Activity, TextView> pills = new WeakHashMap<>();
+    private static final Map<Activity, LogoButton> pills = new WeakHashMap<>();
     private static WeakReference<Activity> current = new WeakReference<>(null);
     private static WeakReference<Activity> resumed = new WeakReference<>(null);
     private static int startedCount;
@@ -111,10 +109,127 @@ public final class DcrOverlay {
         return startedCount > 0;
     }
 
-    /* ============================ плавающая кнопка ============================ */
+    /* ============================ плавающая кнопка-логотип ============================ */
 
     private static int dp(Context c, float v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics());
+        return DcrUi.dp(c, v);
+    }
+
+    /** Кнопка как на iPhone: чёрная скруглённая плитка с логотипом; во время записи — красное кольцо и таймер. */
+    static final class LogoButton extends LinearLayout {
+        final FrameLayout tile;
+        final View ring;
+        final View dot;
+        final TextView time;
+        private android.animation.ObjectAnimator pulse;
+        private int state = -1;
+
+        LogoButton(Context c) {
+            super(c);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            setClipChildren(false);
+            setClipToPadding(false);
+            int pad = dp(c, 6);
+            setPadding(pad, pad, pad, pad);
+
+            FrameLayout holder = new FrameLayout(c);
+            holder.setClipChildren(false);
+            ring = new View(c);
+            ring.setBackground(DcrUi.roundStroke(Color.TRANSPARENT, dp(c, 19), dp(c, 2.5f), DcrUi.RED));
+            ring.setAlpha(0f);
+            holder.addView(ring, new FrameLayout.LayoutParams(dp(c, 60), dp(c, 60), Gravity.CENTER));
+
+            tile = new FrameLayout(c);
+            tile.setBackground(DcrUi.roundStroke(0xFF0B0B0D, dp(c, 15), dp(c, 1), 0x2EFFFFFF));
+            tile.setElevation(dp(c, 10));
+            DcrUi.IconView logo = new DcrUi.IconView(c, DcrUi.IconView.LOGO, Color.WHITE);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
+            int m = dp(c, 11);
+            lp.setMargins(m, m, m, m);
+            tile.addView(logo, lp);
+            holder.addView(tile, new FrameLayout.LayoutParams(dp(c, 52), dp(c, 52), Gravity.CENTER));
+
+            dot = new View(c);
+            dot.setBackground(DcrUi.roundStroke(DcrUi.RED, dp(c, 7), dp(c, 2), 0xFF0B0B0D));
+            dot.setElevation(dp(c, 11));
+            dot.setVisibility(GONE);
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(c, 14), dp(c, 14), Gravity.TOP | Gravity.END);
+            holder.addView(dot, dotLp);
+            addView(holder, new LinearLayout.LayoutParams(dp(c, 60), dp(c, 60)));
+
+            time = DcrUi.text(c, "", 11, Color.WHITE, true);
+            time.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            time.setGravity(Gravity.CENTER);
+            time.setPadding(dp(c, 7), dp(c, 3), dp(c, 7), dp(c, 3));
+            time.setBackground(DcrUi.round(DcrUi.RED, dp(c, 9)));
+            time.setElevation(dp(c, 10));
+            time.setVisibility(GONE);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.topMargin = dp(c, 2);
+            addView(time, tp);
+        }
+
+        /** 0 — ждёт, 1 — запись, 2 — войсмод, 3 — откат пишется. */
+        void setState(int s, String timeText) {
+            if (s == 1) {
+                if (!timeText.contentEquals(time.getText())) time.setText(timeText);
+            }
+            if (s == state) return;
+            state = s;
+            int dotColor = s == 1 ? DcrUi.RED : s == 2 ? DcrUi.BLURPLE : DcrUi.YELLOW;
+            if (s == 0) {
+                fadeOut(dot);
+            } else {
+                ((GradientDrawable) dot.getBackground()).setColor(dotColor);
+                fadeIn(dot);
+            }
+            ring.animate().alpha(s == 1 ? 1f : 0f).setDuration(260).setInterpolator(DcrUi.EASE).start();
+            if (s == 1) {
+                fadeIn(time);
+                if (pulse == null) {
+                    pulse = android.animation.ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f);
+                    pulse.setDuration(800);
+                    pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                    pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                    pulse.setInterpolator(DcrUi.EASE);
+                }
+                pulse.start();
+            } else {
+                fadeOut(time);
+                if (pulse != null) pulse.cancel();
+                dot.setAlpha(1f);
+            }
+        }
+
+        private static void fadeIn(View v) {
+            if (v.getVisibility() == VISIBLE) return;
+            v.setVisibility(VISIBLE);
+            v.setAlpha(0f);
+            v.setScaleX(0.6f);
+            v.setScaleY(0.6f);
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(DcrUi.EASE_OUT).start();
+        }
+
+        private static void fadeOut(View v) {
+            if (v.getVisibility() != VISIBLE) return;
+            v.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(200).setInterpolator(DcrUi.EASE_IN)
+                    .withEndAction(() -> v.setVisibility(GONE)).start();
+        }
+    }
+
+    /** Для превью-скриншотов: кнопка в заданном состоянии. */
+    static View makePillPreview(Context c, int state) {
+        LogoButton b = new LogoButton(c);
+        b.setState(state, "03:12");
+        b.dot.setAlpha(1f);
+        b.dot.setScaleX(1f);
+        b.dot.setScaleY(1f);
+        b.time.setAlpha(1f);
+        b.time.setScaleX(1f);
+        b.time.setScaleY(1f);
+        b.ring.setAlpha(state == 1 ? 1f : 0f);
+        return b;
     }
 
     private static void attachPill(Activity a) {
@@ -126,22 +241,7 @@ public final class DcrOverlay {
         decor.post(() -> {
             if (a.isFinishing() || pills.containsKey(a)) return;
             try {
-                TextView pill = new TextView(a);
-                pill.setTextColor(Color.WHITE);
-                pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                pill.setGravity(Gravity.CENTER);
-                pill.setMinWidth(dp(a, 102));
-                pill.setMinHeight(dp(a, 36));
-                pill.setPadding(dp(a, 14), dp(a, 6), dp(a, 14), dp(a, 6));
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(a, 18));
-                bg.setColor(COLOR_IDLE);
-                bg.setStroke(dp(a, 1), 0x33FFFFFF);
-                pill.setElevation(dp(a, 6));
-                pill.setBackground(bg);
-                pill.setText(idleLabel());
-
+                LogoButton pill = new LogoButton(a);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                         WindowManager.LayoutParams.WRAP_CONTENT,
                         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -150,13 +250,18 @@ public final class DcrOverlay {
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                         PixelFormat.TRANSLUCENT);
                 lp.gravity = Gravity.TOP | Gravity.START;
-                lp.x = pillX >= 0 ? pillX : dp(a, 16);
-                lp.y = pillY >= 0 ? pillY : dp(a, 120);
+                lp.x = pillX >= 0 ? pillX : dp(a, 8);
+                lp.y = pillY >= 0 ? pillY : dp(a, 140);
+                lp.windowAnimations = 0;
                 lp.setTitle("DCRPill");
 
                 pill.setOnTouchListener(new PillTouch(a, lp));
                 a.getWindowManager().addView(pill, lp);
                 pills.put(a, pill);
+                pill.setAlpha(0f);
+                pill.setScaleX(0.7f);
+                pill.setScaleY(0.7f);
+                pill.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(DcrUi.EASE_OUT).start();
                 refreshPills();
                 startRefresher();
             } catch (Throwable t) {
@@ -166,7 +271,7 @@ public final class DcrOverlay {
     }
 
     private static void detachPill(Activity a) {
-        TextView p = pills.remove(a);
+        LogoButton p = pills.remove(a);
         if (p == null) return;
         try {
             a.getWindowManager().removeViewImmediate(p);
@@ -175,6 +280,7 @@ public final class DcrOverlay {
         }
     }
 
+    /** Перетаскивание как у AssistiveTouch: кнопка идёт за пальцем, отпустил — плавно прилипает к краю. */
     private static final class PillTouch implements View.OnTouchListener {
         private final Activity activity;
         private final WindowManager.LayoutParams lp;
@@ -182,6 +288,8 @@ public final class DcrOverlay {
         private float downX, downY;
         private int startX, startY;
         private boolean dragging;
+        private android.view.VelocityTracker vt;
+        private android.animation.ValueAnimator snap;
 
         PillTouch(Activity activity, WindowManager.LayoutParams lp) {
             this.activity = activity;
@@ -189,51 +297,88 @@ public final class DcrOverlay {
             this.slop = ViewConfiguration.get(activity).getScaledTouchSlop();
         }
 
+        private void update(View v) {
+            try {
+                activity.getWindowManager().updateViewLayout(v, lp);
+            } catch (Throwable ignored) {
+                // окно снято
+            }
+        }
+
         @Override
         public boolean onTouch(View v, MotionEvent e) {
+            LogoButton b = (LogoButton) v;
+            if (vt == null) vt = android.view.VelocityTracker.obtain();
+            MotionEvent raw = MotionEvent.obtain(e);
+            raw.setLocation(e.getRawX(), e.getRawY());
+            vt.addMovement(raw);
+            raw.recycle();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    if (snap != null) snap.cancel();
                     downX = e.getRawX();
                     downY = e.getRawY();
                     startX = lp.x;
                     startY = lp.y;
                     dragging = false;
-                    v.setAlpha(0.8f);
+                    b.tile.animate().scaleX(0.9f).scaleY(0.9f).setDuration(120).setInterpolator(DcrUi.EASE).start();
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     float dx = e.getRawX() - downX;
                     float dy = e.getRawY() - downY;
-                    if (!dragging && Math.hypot(dx, dy) > slop) dragging = true;
+                    if (!dragging && Math.hypot(dx, dy) > slop) {
+                        dragging = true;
+                        b.tile.animate().scaleX(1.06f).scaleY(1.06f).setDuration(160).setInterpolator(DcrUi.EASE_OUT).start();
+                    }
                     if (dragging) {
-                        View decor = activity.getWindow().getDecorView();
-                        int maxX = Math.max(0, decor.getWidth() - v.getWidth() - dp(activity, 6));
-                        int maxY = Math.max(0, decor.getHeight() - v.getHeight() - dp(activity, 34));
-                        lp.x = clamp(startX + (int) dx, dp(activity, 6), maxX);
-                        lp.y = clamp(startY + (int) dy, dp(activity, 44), maxY);
-                        pillX = lp.x;
-                        pillY = lp.y;
-                        try {
-                            activity.getWindowManager().updateViewLayout(v, lp);
-                        } catch (Throwable ignored) {
-                            // окно снято
-                        }
+                        lp.x = startX + (int) dx;
+                        lp.y = startY + (int) dy;
+                        update(v);
                     }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
-                    v.setAlpha(1f);
-                    if (!dragging) DcrSheet.show(activity);
+                case MotionEvent.ACTION_CANCEL: {
+                    b.tile.animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(DcrUi.EASE_OUT).start();
+                    vt.computeCurrentVelocity(1000);
+                    float vx = vt.getXVelocity();
+                    float vy = vt.getYVelocity();
+                    vt.recycle();
+                    vt = null;
+                    if (!dragging) {
+                        if (e.getActionMasked() == MotionEvent.ACTION_UP) DcrSheet.show(activity);
+                        return true;
+                    }
+                    snapToEdge(v, vx, vy);
                     return true;
-                case MotionEvent.ACTION_CANCEL:
-                    v.setAlpha(1f);
-                    return true;
+                }
                 default:
                     return false;
             }
         }
 
-        private static int clamp(int v, int lo, int hi) {
-            return Math.max(lo, Math.min(hi, v));
+        private void snapToEdge(View v, float vx, float vy) {
+            View decor = activity.getWindow().getDecorView();
+            int w = decor.getWidth();
+            int h = decor.getHeight();
+            int margin = dp(activity, 4);
+            float projX = lp.x + v.getWidth() / 2f + vx * 0.12f;
+            int toX = projX < w / 2f ? margin : Math.max(margin, w - v.getWidth() - margin);
+            int toY = (int) Math.max(dp(activity, 40), Math.min(h - v.getHeight() - dp(activity, 40), lp.y + vy * 0.08f));
+            int fromX = lp.x;
+            int fromY = lp.y;
+            snap = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            snap.setDuration(420);
+            snap.setInterpolator(DcrSheet.SPRING);
+            snap.addUpdateListener(x -> {
+                float t = (Float) x.getAnimatedValue();
+                lp.x = (int) (fromX + (toX - fromX) * t);
+                lp.y = (int) (fromY + (toY - fromY) * t);
+                update(v);
+            });
+            snap.start();
+            pillX = toX;
+            pillY = toY;
         }
     }
 
@@ -253,36 +398,22 @@ public final class DcrOverlay {
         });
     }
 
-    private static CharSequence idleLabel() {
-        android.text.SpannableString ss = new android.text.SpannableString("● REC");
-        ss.setSpan(new android.text.style.ForegroundColorSpan(DcrUi.RED), 0, 1, 0);
-        return ss;
-    }
-
     static void refreshPills() {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
-        String label;
-        int color;
+        int state;
+        String time = "";
         if (eng.isRecording()) {
-            long sec = eng.elapsedSeconds();
-            String prefix = eng.activeMode() == DcrRecorderEngine.MODE_SCREEN ? "🎬" : "🎙";
-            label = String.format(Locale.US, "%s %02d:%02d", prefix, sec / 60, sec % 60);
-            color = COLOR_REC;
+            state = 1;
+            time = DcrSheet.mmss(eng.elapsedSeconds());
         } else if (DcrAudioHook.getVoiceFxPreset() != DcrVoiceFx.PRESET_OFF) {
-            label = "🎛 FX ON";
-            color = COLOR_FX;
+            state = 2;
         } else if (eng.isReplayRecording()) {
-            label = "⟲ " + DcrSheet.mmss(eng.replayAvailableSec());
-            color = COLOR_IDLE;
+            state = 3;
         } else {
-            label = "● REC";
-            color = COLOR_IDLE;
+            state = 0;
         }
-        CharSequence styled = label.startsWith("● ") ? idleLabel() : label;
-        for (TextView p : pills.values()) {
-            if (p == null) continue;
-            if (!styled.toString().contentEquals(p.getText())) p.setText(styled);
-            if (p.getBackground() instanceof GradientDrawable) ((GradientDrawable) p.getBackground()).setColor(color);
+        for (LogoButton p : pills.values()) {
+            if (p != null) p.setState(state, time);
         }
     }
 
