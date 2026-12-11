@@ -27,6 +27,7 @@ jobs:
       - name: Render
         run: ./gradlew -p tools/ui-shots test --no-daemon
       - name: Publish shots
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

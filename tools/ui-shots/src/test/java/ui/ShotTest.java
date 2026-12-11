@@ -71,7 +71,9 @@ public class ShotTest {
         set(hook, "remoteLevel", on ? 0.2f : 0f);
         set(hook, "micLevel", 0f);
         set(hook, "lastRemoteSr", 48000);
-        Object eng = Class.forName("com.dcr.hook.DcrRecorderEngine").getDeclaredMethod("get").invoke(null);
+        Method g = Class.forName("com.dcr.hook.DcrRecorderEngine").getDeclaredMethod("get");
+        g.setAccessible(true);
+        Object eng = g.invoke(null);
         Field cs = eng.getClass().getDeclaredField("callStartMs");
         cs.setAccessible(true);
         cs.setLong(eng, on ? SystemClock.elapsedRealtime() - 754_000L : 0L);
