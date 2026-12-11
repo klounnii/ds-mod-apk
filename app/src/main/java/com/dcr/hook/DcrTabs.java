@@ -855,12 +855,16 @@ final class DcrTabs {
         tappable(log.root, v -> DcrScreens.showMessageLog(a));
         ListRow hid = listRow(a, IconView.EYE, SKY, "Скрытые каналы", "и кто сидит в закрытых войсах", null);
         tappable(hid.root, v -> DcrScreens.showHidden(a));
+        IosSwitch hidSw = toggle(a, DcrGateway.hiddenInList());
+        ListRow hidList = listRow(a, IconView.EYE_SLASH, SKY, "Скрытые каналы в списке",
+                "🔒 прямо среди каналов сервера · после перезапуска Discord", hidSw);
+        hidSw.setOnChange(DcrGateway::setHiddenInList);
         IosSwitch logSw = toggle(a, DcrGateway.loggingEnabled());
         ListRow logOn = listRow(a, IconView.TRAY, GRAY, "Сохранять сообщения", null, logSw);
         logSw.setOnChange(DcrGateway::setLoggingEnabled);
         IosSwitch keepSw = toggle(a, DcrGateway.keeperEnabled());
         ListRow keep = listRow(a, IconView.BUBBLE, AMBER, "Удалённые и правки в чате",
-                "🗑️ и ✏️ прямо в переписке · с переподключения", keepSw);
+                "🗑️ и ✏️ прямо в переписке — и после повторного открытия канала", keepSw);
         keepSw.setOnChange(DcrGateway::setKeeperEnabled);
         IosSwitch pcSw = toggle(a, DcrGateway.spoofDesktop());
         ListRow pc = listRow(a, IconView.DESKTOP, GREEN, "Вход как с ПК",
@@ -868,7 +872,7 @@ final class DcrTabs {
         pcSw.setOnChange(DcrGateway::setSpoofDesktop);
         ListRow diag = listRow(a, IconView.PULSE, GRAY, "Диагностика", null, null);
         tappable(diag.root, v -> DcrScreens.showDiagnostics(a));
-        body.addView(group(a, log.root, hid.root, logOn.root, keep.root, pc.root, diag.root));
+        body.addView(group(a, log.root, hid.root, hidList.root, logOn.root, keep.root, pc.root, diag.root));
         TextView gw = hint(a, DcrGateway.statusText());
         body.addView(gw);
         Runnable counts = () -> {

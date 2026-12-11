@@ -165,12 +165,21 @@ public class ShotTest {
                 + "\"merged_members\":[[{\"user_id\":\"" + me + "\",\"roles\":[]}]],"
                 + "\"presences\":[{\"user\":{\"id\":\"101\"},\"client_status\":{\"desktop\":\"online\"}},"
                 + "{\"user\":{\"id\":\"102\"},\"client_status\":{\"mobile\":\"online\"}},{\"user\":{\"id\":\"103\"},\"client_status\":{\"web\":\"online\"}}]}}";
-        call(gw, "onIncoming", sig, null, 1.0, ready);
+        Object readyOut = call(gw, "onIncoming", sig, null, 1.0, ready);
+        System.out.println("reveal: " + (readyOut != null && ((String) readyOut).contains("🔒 админка")));
+        if (readyOut == null || !((String) readyOut).contains("🔒 Приват")) throw new AssertionError("скрытые каналы не открыты в READY");
         String au = "\"author\":{\"id\":\"101\",\"username\":\"mrkot\",\"global_name\":\"Кот\"}";
         call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_CREATE\",\"op\":0,\"d\":{\"id\":\"700\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"завтра в 8 заходим\"}}");
         call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_UPDATE\",\"op\":0,\"d\":{\"id\":\"700\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"завтра в 9 заходим\",\"edited_timestamp\":\"2026-12-11T10:00:00Z\"}}");
         call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_CREATE\",\"op\":0,\"d\":{\"id\":\"701\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"," + au + ",\"content\":\"ой это не сюда\"}}");
         call(gw, "onIncoming", sig, null, 1.0, "{\"t\":\"MESSAGE_DELETE\",\"op\":0,\"d\":{\"id\":\"701\",\"channel_id\":\"603\",\"guild_id\":\"" + gid + "\"}}");
+        String page = "[{\"id\":\"702\",\"channel_id\":\"603\",\"type\":0,\"content\":\"ок\"," + au + ",\"timestamp\":\"2026-12-11T10:00:00Z\",\"edited_timestamp\":null},"
+                + "{\"id\":\"700\",\"channel_id\":\"603\",\"type\":0,\"content\":\"завтра в 9 заходим\"," + au + ",\"timestamp\":\"2026-12-11T09:00:00Z\",\"edited_timestamp\":\"2026-12-11T10:00:00Z\"}]";
+        Object restOut = call(gw, "onMessagesPage", new Class<?>[]{String.class, String.class},
+                "https://discord.com/api/v9/channels/603/messages?limit=50", page);
+        System.out.println("rest page: " + restOut);
+        if (restOut == null || !((String) restOut).contains("🗑️ удалено\\nой это не сюда") || !((String) restOut).contains("✏️ было"))
+            throw new AssertionError("удалённое не вернулось в историю канала");
         Thread.sleep(1500);
         idle(1000);
     }
@@ -195,11 +204,7 @@ public class ShotTest {
             idle(500);
         }
         simulateCall(true);
-        try {
-            fakeGateway(a);
-        } catch (Throwable t) {
-            t.printStackTrace();
-        }
+        fakeGateway(a);
         Dialog d = openSheet(a, 0);
         shootSheet(d, "1_record_in_call");
         d.dismiss();

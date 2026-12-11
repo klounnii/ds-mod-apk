@@ -51,6 +51,10 @@ final class DcrGateway {
 
     private static final long PERM_ADMIN = 1L << 3;
     private static final long PERM_VIEW = 1L << 10;
+    private static final long PERM_SEND = 1L << 11;
+    private static final long PERM_HISTORY = 1L << 16;
+    private static final long PERM_CONNECT = 1L << 20;
+    static final String LOCK = "🔒 ";
     private static final int MAX_CACHED = 30000;
     private static final int MAX_SAVED = 20000;
     private static final int MAX_LOG = 1500;
@@ -76,7 +80,7 @@ final class DcrGateway {
     private static boolean cacheDirty, logDirty;
 
     // ---- статистика ----
-    private static volatile long events, frames, rewrittenDeletes, rewrittenEdits, outgoingPatched;
+    private static volatile long events, frames, rewrittenDeletes, rewrittenEdits, outgoingPatched, revealed, restPages, restRestored;
     private static volatile boolean sawReady, identifyPatched;
     private static volatile String lastEvent = "";
     private static final Map<String, Integer> eventCounts = new HashMap<>();
@@ -98,7 +102,7 @@ final class DcrGateway {
     }
 
     static final class Msg {
-        String channel, guild, author, authorId, content;
+        String channel, guild, author, authorId, content, authorJson;
         List<String> attachments;
         long flags;
     }
@@ -157,6 +161,7 @@ final class DcrGateway {
                     try {
                         if (p.args.length < 2 || !"websocketMessage".equals(p.args[0]) || p.args[1] == null) return;
                         Object params = p.args[1];
+                        if (!ctxHooked) hookModuleContext(p.thisObject);
                         if (!(Boolean) hasKey.invoke(params, "data")) return;
                         Object data = getString.invoke(params, "data");
                         if (!(data instanceof String)) return;
@@ -202,6 +207,12 @@ final class DcrGateway {
             hookError = "WebSocketModule: " + e;
             DcrLog.e("gw hook", e);
         }
+        // История каналов приходит в JS событием didReceiveNetworkData.
+        try {
+            hookContextClass(Class.forName("com.facebook.react.bridge.ReactContext", false, cl));
+        } catch (Throwable e) {
+            DcrLog.e("gw react ctx", e);
+        }
         // Вход (identify) Discord шлёт сам из нативного FastConnect — правим его до отправки.
         try {
             Class<?> fc = Class.forName("com.discord.fast_connect.FastConnectModule", false, cl);
@@ -232,6 +243,26 @@ final class DcrGateway {
             DcrLog.i("FastConnect нет: " + e.getClass().getSimpleName());
         }
         DcrLog.i("gateway: перехват " + hookedMethods + " методов" + (hookError != null ? " · " + hookError : ""));
+    }
+
+    private static volatile boolean ctxHooked;
+
+    private static void hookModuleContext(Object module) {
+        ctxHooked = true;
+        try {
+            for (Class<?> k = module.getClass(); k != null; k = k.getSuperclass()) {
+                for (Method m : k.getDeclaredMethods()) {
+                    if (m.getParameterTypes().length == 0 && m.getName().equals("getReactApplicationContext")) {
+                        m.setAccessible(true);
+                        Object ctx = m.invoke(module);
+                        if (ctx != null) hookContextClass(ctx.getClass());
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            DcrLog.e("gw ctx", e);
+        }
     }
 
     private static final Set<Class<?>> hookedSockets = new HashSet<>();
@@ -290,6 +321,8 @@ final class DcrGateway {
     static void setKeeperEnabled(boolean v) { DcrPrefs.putBool("chat_keeper", v); }
     static boolean spoofDesktop() { return DcrPrefs.bool("spoof_desktop", true); }
     static void setSpoofDesktop(boolean v) { DcrPrefs.putBool("spoof_desktop", v); }
+    static boolean hiddenInList() { return DcrPrefs.bool("hidden_in_list", true); }
+    static void setHiddenInList(boolean v) { DcrPrefs.putBool("hidden_in_list", v); }
     static boolean badgesEnabled() { return DcrPrefs.bool("badges", true); }
     static void setBadgesEnabled(boolean v) { DcrPrefs.putBool("badges", v); }
 
@@ -343,6 +376,23 @@ final class DcrGateway {
             }
         }
         if (!isInteresting(t)) return null;
+        if (hiddenInList() && (t.equals("READY") || t.equals("GUILD_CREATE") || t.equals("CHANNEL_CREATE")
+                || t.equals("CHANNEL_UPDATE"))) {
+            try {
+                JSONObject root = new JSONObject(s);
+                JSONObject d = root.optJSONObject("d");
+                if (d == null) return null;
+                handleEvent(t, d);
+                int n = revealHidden(t, d);
+                if (n > 0) {
+                    revealed += n;
+                    return root.toString();
+                }
+            } catch (Throwable e) {
+                DcrLog.e("gw reveal " + t, e);
+            }
+            return null;
+        }
         final String payload = s;
         worker.post(() -> {
             try {
@@ -757,6 +807,17 @@ final class DcrGateway {
         m.author = n != null ? n : "?";
         m.authorId = author != null ? str(author.opt("id")) : null;
         m.content = msg.optString("content", "");
+        if (author != null) {
+            try {
+                JSONObject a = new JSONObject();
+                for (String k : new String[]{"id", "username", "global_name", "avatar", "discriminator", "bot"}) {
+                    if (author.has(k)) a.put(k, author.get(k));
+                }
+                m.authorJson = a.toString();
+            } catch (Throwable ignored) {
+                // без аватарки
+            }
+        }
         m.attachments = attachments(msg);
         m.flags = msg.optLong("flags", 0);
         messages.remove(mid);
@@ -1066,7 +1127,7 @@ final class DcrGateway {
         long allow = 0, deny = 0;
         if (ows != null) for (int i = 0; i < ows.length(); i++) {
             JSONObject ow = ows.optJSONObject(i);
-            if (ow == null) continue;
+            if (ow == null || ow.optBoolean("dcr")) continue;
             String oid = str(ow.opt("id"));
             if (oid == null) continue;
             Object ty = ow.opt("type");
@@ -1091,6 +1152,337 @@ final class DcrGateway {
         return (perms & PERM_VIEW) != 0 ? 1 : 0;
     }
 
+    /* ======================= скрытые каналы прямо в списке ======================= */
+
+    /** Даёт клиенту «видеть» скрытый канал: замок в названии, история/отправка/вход запрещены. */
+    private static boolean revealChannel(JSONObject c, String gid) {
+        if (c == null || gid == null || selfId == null) return false;
+        int type = c.optInt("type", 0);
+        if (type == 10 || type == 11 || type == 12) return false;
+        Guild g = guilds.get(gid);
+        if (g == null || (g.myRoles == null && !selfId.equals(g.owner))) return false;
+        if (canView(c, gid, g) != 0) return false;
+        try {
+            JSONArray ows = c.optJSONArray("permission_overwrites");
+            if (ows == null) {
+                ows = new JSONArray();
+                c.put("permission_overwrites", ows);
+            }
+            for (int i = 0; i < ows.length(); i++) {
+                JSONObject o = ows.optJSONObject(i);
+                if (o != null && o.optBoolean("dcr")) return false;
+            }
+            Object sample = ows.length() > 0 && ows.optJSONObject(0) != null ? ows.optJSONObject(0).opt("type") : null;
+            JSONObject ow = new JSONObject();
+            ow.put("id", selfId);
+            ow.put("type", sample instanceof String ? "member" : (Object) 1);
+            ow.put("allow", String.valueOf(PERM_VIEW));
+            ow.put("deny", String.valueOf(PERM_SEND | PERM_HISTORY | PERM_CONNECT));
+            ow.put("dcr", true);
+            ows.put(ow);
+            String name = str(c.opt("name"));
+            if (name != null && !name.startsWith(LOCK)) c.put("name", LOCK + name);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private static int revealArray(JSONArray chs, String gid) {
+        int n = 0;
+        if (chs != null) for (int i = 0; i < chs.length(); i++) if (revealChannel(chs.optJSONObject(i), gid)) n++;
+        return n;
+    }
+
+    private static int revealGuild(JSONObject gd) {
+        String gid = str(gd.opt("id"));
+        if (gid == null) return 0;
+        int n = revealArray(gd.optJSONArray("channels"), gid);
+        JSONObject pu = gd.optJSONObject("partial_updates");
+        if (pu != null) n += revealArray(pu.optJSONArray("channels"), gid);
+        return n;
+    }
+
+    /** Поток сокета, сразу после handleEvent: сколько каналов открыто. */
+    private static int revealHidden(String t, JSONObject d) {
+        synchronized (lock) {
+            switch (t) {
+                case "READY": {
+                    int n = 0;
+                    JSONArray gs = d.optJSONArray("guilds");
+                    if (gs != null) for (int i = 0; i < gs.length(); i++) {
+                        JSONObject gd = gs.optJSONObject(i);
+                        if (gd != null) n += revealGuild(gd);
+                    }
+                    return n;
+                }
+                case "GUILD_CREATE":
+                    return revealGuild(d);
+                default:
+                    return revealChannel(d, str(d.opt("guild_id"))) ? 1 : 0;
+            }
+        }
+    }
+
+    /* ======================= история канала (REST) ======================= */
+
+    private static final Map<Integer, String> restUrls = Collections.synchronizedMap(new LinkedHashMap<Integer, String>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, String> e) {
+            return size() > 200;
+        }
+    });
+
+    static boolean isMessagesUrl(String url) {
+        if (url == null || !url.contains("discord")) return false;
+        int q = url.indexOf('?');
+        String path = q >= 0 ? url.substring(0, q) : url;
+        return path.endsWith("/messages") && path.contains("/channels/");
+    }
+
+    private static String channelOfUrl(String url) {
+        int q = url.indexOf('?');
+        String path = q >= 0 ? url.substring(0, q) : url;
+        String[] parts = path.split("/");
+        return parts.length >= 2 ? parts[parts.length - 2] : null;
+    }
+
+    private static int cmpId(String a, String b) {
+        if (a.length() != b.length()) return a.length() < b.length() ? -1 : 1;
+        return a.compareTo(b);
+    }
+
+    private static String isoFromSnowflake(String id) {
+        try {
+            long ms = (Long.parseLong(id) >>> 22) + 1420070400000L;
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'+00:00'", Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return f.format(new java.util.Date(ms));
+        } catch (Throwable e) {
+            return "2015-01-01T00:00:00.000+00:00";
+        }
+    }
+
+    private static JSONObject ghostMessage(String mid, String cid, Msg m) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("id", mid);
+        o.put("channel_id", cid);
+        o.put("type", 0);
+        String text = m.content != null ? m.content : "";
+        StringBuilder c = new StringBuilder(text.isEmpty() ? "-# 🗑️ удалено (было вложение)" : "-# 🗑️ удалено\n" + text);
+        if (m.attachments != null) for (String u : m.attachments) c.append('\n').append(u);
+        o.put("content", c.toString());
+        JSONObject a = null;
+        if (m.authorJson != null && !m.authorJson.isEmpty()) {
+            try {
+                a = new JSONObject(m.authorJson);
+            } catch (Throwable ignored) {
+                a = null;
+            }
+        }
+        if (a == null) {
+            a = new JSONObject();
+            a.put("id", m.authorId != null ? m.authorId : "0");
+            a.put("username", m.author != null ? m.author : "?");
+            a.put("global_name", m.author != null ? m.author : "?");
+            a.put("avatar", JSONObject.NULL);
+            a.put("discriminator", "0");
+        }
+        o.put("author", a);
+        o.put("timestamp", isoFromSnowflake(mid));
+        o.put("edited_timestamp", JSONObject.NULL);
+        o.put("tts", false);
+        o.put("mention_everyone", false);
+        o.put("mentions", new JSONArray());
+        o.put("mention_roles", new JSONArray());
+        o.put("attachments", new JSONArray());
+        o.put("embeds", new JSONArray());
+        o.put("components", new JSONArray());
+        o.put("pinned", false);
+        o.put("flags", 0);
+        return o;
+    }
+
+    /**
+     * Страница истории канала: запоминаем сообщения (чтобы потом знать текст удалённых),
+     * правки «пока тебя не было», и возвращаем в ленту удалённые — с пометкой 🗑️.
+     */
+    static String onMessagesPage(String url, String data) {
+        if (data == null || data.length() < 2 || data.charAt(0) != '[') return null;
+        boolean logOn = loggingEnabled(), keep = keeperEnabled();
+        if (!logOn && !keep) return null;
+        try {
+            JSONArray arr = new JSONArray(data);
+            String cid = channelOfUrl(url);
+            boolean latest = !url.contains("before=") && !url.contains("around=") && !url.contains("after=");
+            boolean changed = false;
+            restPages++;
+            synchronized (lock) {
+                String min = null, max = null;
+                Set<String> ids = new HashSet<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject msg = arr.optJSONObject(i);
+                    String mid = msg != null ? str(msg.opt("id")) : null;
+                    if (mid == null) continue;
+                    if (cid == null) cid = str(msg.opt("channel_id"));
+                    ids.add(mid);
+                    if (min == null || cmpId(mid, min) < 0) min = mid;
+                    if (max == null || cmpId(mid, max) > 0) max = mid;
+                    Msg cached = messages.get(mid);
+                    String content = msg.optString("content", "");
+                    Object edited = msg.opt("edited_timestamp");
+                    boolean wasEdited = edited != null && edited != JSONObject.NULL;
+                    if (cached != null && wasEdited && !cached.content.equals(content)
+                            && !content.contains("\n-# ✏️ было: ")) {
+                        boolean mine = cached.authorId != null && cached.authorId.equals(selfId);
+                        if (logOn) {
+                            LogEntry e = entryFor(mid);
+                            if (e == null) e = newEntry(mid, cached);
+                            e.versions.add(content);
+                            e.versionTimes.add(System.currentTimeMillis());
+                            e.updated = System.currentTimeMillis();
+                            toTop(e);
+                        }
+                        if (!mine) {
+                            List<String> h = editHistory.get(mid);
+                            if (h == null) {
+                                h = new ArrayList<>();
+                                editHistory.put(mid, h);
+                            }
+                            if (h.isEmpty() || !h.get(h.size() - 1).equals(cached.content)) h.add(cached.content);
+                        }
+                    }
+                    cacheMessage(msg);
+                    List<String> h = editHistory.get(mid);
+                    if (keep && h != null && !h.isEmpty()) {
+                        StringBuilder c = new StringBuilder(content);
+                        for (String old : h) c.append("\n-# ✏️ было: ").append(flat(old, 300));
+                        msg.put("content", c.toString());
+                        changed = true;
+                    }
+                }
+                if (keep && cid != null && max != null) {
+                    List<JSONObject> ghosts = new ArrayList<>();
+                    for (Map.Entry<String, Msg> en : messages.entrySet()) {
+                        Msg m = en.getValue();
+                        String mid = en.getKey();
+                        if (!cid.equals(m.channel) || ids.contains(mid)) continue;
+                        if (m.authorId != null && m.authorId.equals(selfId)) continue;
+                        boolean inside = cmpId(mid, min) > 0 && cmpId(mid, max) < 0;
+                        boolean newer = latest && cmpId(mid, max) > 0;
+                        if (!inside && !newer) continue;
+                        LogEntry e = entryFor(mid);
+                        if (e == null || e.kind != KIND_DELETED) {
+                            if (logOn) {
+                                if (e == null) e = newEntry(mid, m);
+                                e.kind = KIND_DELETED;
+                                e.updated = System.currentTimeMillis();
+                                toTop(e);
+                            }
+                        }
+                        ghosts.add(ghostMessage(mid, cid, m));
+                    }
+                    if (!ghosts.isEmpty()) {
+                        List<JSONObject> all = new ArrayList<>();
+                        for (int i = 0; i < arr.length(); i++) if (arr.optJSONObject(i) != null) all.add(arr.optJSONObject(i));
+                        all.addAll(ghosts);
+                        Collections.sort(all, (x, y) -> cmpId(x.optString("id"), y.optString("id")) * -1);
+                        arr = new JSONArray();
+                        for (JSONObject o : all) arr.put(o);
+                        restRestored += ghosts.size();
+                        changed = true;
+                    }
+                }
+            }
+            scheduleNotify();
+            return changed ? arr.toString() : null;
+        } catch (Throwable e) {
+            DcrLog.e("gw rest", e);
+            return null;
+        }
+    }
+
+    private static final ThreadLocal<int[]> emitDepth = new ThreadLocal<int[]>() {
+        @Override
+        protected int[] initialValue() {
+            return new int[1];
+        }
+    };
+    private static final Set<Class<?>> hookedContexts = new HashSet<>();
+    private static Method raSize, raGetInt, raGetString, raGetType, argsCreateArray;
+
+    /** emitDeviceEvent может быть переопределён в конкретном классе контекста — цепляем и его. */
+    static void hookContextClass(Class<?> c) {
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            synchronized (hookedContexts) {
+                if (!hookedContexts.add(k)) continue;
+            }
+            for (Method m : k.getDeclaredMethods()) {
+                Class<?>[] pt = m.getParameterTypes();
+                if (!m.getName().equals("emitDeviceEvent") || pt.length != 2 || pt[0] != String.class) continue;
+                try {
+                    XposedBridge.hookMethod(m, emitHook);
+                    hookedMethods++;
+                } catch (Throwable e) {
+                    DcrLog.e("gw emit hook", e);
+                }
+            }
+        }
+    }
+
+    private static final XC_MethodHook emitHook = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            int[] depth = emitDepth.get();
+            depth[0]++;
+            if (depth[0] != 1) return;
+            try {
+                Object name = p.args[0];
+                Object arr = p.args[1];
+                if (arr == null || !(name instanceof String)) return;
+                String n = (String) name;
+                if (!n.equals("didReceiveNetworkResponse") && !n.equals("didReceiveNetworkData")) return;
+                if (raSize == null) {
+                    Class<?> ra = Class.forName("com.facebook.react.bridge.ReadableArray", false, arr.getClass().getClassLoader());
+                    raSize = ra.getMethod("size");
+                    raGetInt = ra.getMethod("getInt", int.class);
+                    raGetString = ra.getMethod("getString", int.class);
+                    Class<?> args = Class.forName("com.facebook.react.bridge.Arguments", false, arr.getClass().getClassLoader());
+                    argsCreateArray = args.getMethod("createArray");
+                }
+                if (!raSize.getDeclaringClass().isInstance(arr)) return;
+                int size = (Integer) raSize.invoke(arr);
+                if (n.equals("didReceiveNetworkResponse")) {
+                    if (size < 4) return;
+                    Object url = raGetString.invoke(arr, 3);
+                    if (url instanceof String && isMessagesUrl((String) url)) {
+                        restUrls.put((Integer) raGetInt.invoke(arr, 0), (String) url);
+                    }
+                    return;
+                }
+                if (size < 2 || restUrls.isEmpty()) return;
+                int id = (Integer) raGetInt.invoke(arr, 0);
+                String url = restUrls.remove(id);
+                if (url == null) return;
+                Object data = raGetString.invoke(arr, 1);
+                if (!(data instanceof String)) return;
+                String out = onMessagesPage(url, (String) data);
+                if (out == null) return;
+                Object na = argsCreateArray.invoke(null);
+                na.getClass().getMethod("pushInt", int.class).invoke(na, id);
+                na.getClass().getMethod("pushString", String.class).invoke(na, out);
+                p.args[1] = na;
+            } catch (Throwable e) {
+                DcrLog.e("gw emit", e);
+            }
+        }
+
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            emitDepth.get()[0]--;
+        }
+    };
+
     private static String nameOf(String uid, String gid) {
         String n = gid != null ? nicks.get(gid + "|" + uid) : null;
         if (n == null) n = userNames.get(uid);
@@ -1112,6 +1504,7 @@ final class DcrGateway {
                 HiddenChannel h = new HiddenChannel();
                 h.id = en.getKey();
                 h.name = str(c.opt("name")) != null ? str(c.opt("name")) : h.id;
+                if (h.name.startsWith(LOCK)) h.name = h.name.substring(LOCK.length());
                 h.topic = str(c.opt("topic"));
                 h.voice = type == 2 || type == 13;
                 String parent = str(c.opt("parent_id"));
@@ -1253,6 +1646,8 @@ final class DcrGateway {
             sb.append("Сообщений в памяти: ").append(messages.size()).append(" · в логе: ").append(log.size()).append('\n');
         }
         sb.append("В чате: удалено ").append(rewrittenDeletes).append(" · правок ").append(rewrittenEdits).append('\n');
+        sb.append("История каналов: страниц ").append(restPages).append(" · возвращено удалённых ").append(restRestored).append('\n');
+        sb.append("Скрытых каналов открыто в списке: ").append(revealed).append('\n');
         if (hookError != null) sb.append("Ошибка: ").append(hookError).append('\n');
         List<Map.Entry<String, Integer>> top;
         synchronized (eventCounts) {
@@ -1382,6 +1777,7 @@ final class DcrGateway {
                     m.author = o.optString(3, "?");
                     m.authorId = str(o.opt(4));
                     m.content = o.optString(5, "");
+                    m.authorJson = o.length() > 6 ? str(o.opt(6)) : null;
                     messages.put(mid, m);
                 }
             }
@@ -1430,6 +1826,7 @@ final class DcrGateway {
                         o.put(m.author);
                         o.put(m.authorId != null ? m.authorId : "");
                         o.put(m.content);
+                        o.put(m.authorJson != null ? m.authorJson : "");
                         a.put(o);
                     }
                     cacheJson = a.toString();
