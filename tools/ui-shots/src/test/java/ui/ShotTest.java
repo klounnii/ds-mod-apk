@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 /** Снимки интерфейса: iPhone-размер 393×852 dp, @3x. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = 34, qualifiers = "w393dp-h852dp-xxxhdpi-night")
+@Config(sdk = 34, qualifiers = "w393dp-h852dp-night-xxxhdpi")
 public class ShotTest {
     private static final File DIR = new File(System.getProperty("shots.dir", "shots"));
 
