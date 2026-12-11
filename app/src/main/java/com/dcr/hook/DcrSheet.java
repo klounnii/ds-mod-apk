@@ -930,7 +930,7 @@ final class DcrSheet {
                 DcrOverlay.refreshPills();
                 f.runUpdaters();
             });
-            LinearLayout.LayoutParams lpc = new LinearLayout.LayoutParams(0, -1, 1f);
+            LinearLayout.LayoutParams lpc = weight(1);
             lpc.setMargins(p % 2 == 0 ? 0 : dp(a, 5), 0, p % 2 == 0 ? dp(a, 5) : 0, 0);
             rowL.addView(cell, lpc);
             cells.add(cell);
