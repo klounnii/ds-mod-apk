@@ -55,6 +55,9 @@ jobs:
           [ -z "$lsp" ] && lsp="$(pick JingMatrix/LSPatch '\\.jar$' || true)"
           [ -z "$lsp" ] && lsp="$(pick LSPosed/LSPatch '\\.jar$' || true)"
           ape="$(pick REAndroid/APKEditor '\\.jar$' || true)"
+          kettu="$(pick C0C0B01/KettuXposed '\\.apk$' || true)"
+          echo "Kettu:     $kettu"
+          if [ -n "$kettu" ]; then curl -fsSL --retry 3 "$kettu" -o work/kettu.apk; else echo "::warning::KettuXposed не найден — соберу без Kettu"; fi
           echo "LSPatch:   $lsp"
           echo "APKEditor: $ape"
           [ -n "$lsp" ] && [ -n "$ape" ]
@@ -103,16 +106,23 @@ jobs:
           fi
           ls -la discord.apk
 
-      - name: Embed module with LSPatch
+      - name: Embed modules with LSPatch
         run: |
           cd work
-          mkdir -p out
-          java -jar lspatch.jar discord.apk -m module.apk -l 2 -o out -f
-          ls -la out
           VER="$(unzip -p discord.bin manifest.json 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("version_name",""))' 2>/dev/null || true)"
-          [ -z "$VER" ] && VER="latest"
+          VER="$(echo "${VER:-latest}" | tr -c 'A-Za-z0-9.\n' '-' | sed 's/-\+/-/g; s/-$//')"
           echo "DISCORD_VERSION=$VER" >> "$GITHUB_ENV"
-          cp out/*.apk "../dist/Discord-CallRecorder-${VER}.apk"
+
+          if [ -f kettu.apk ]; then
+            mkdir -p out-kettu
+            java -jar lspatch.jar discord.apk -m kettu.apk -m module.apk -l 2 -o out-kettu -f
+            cp out-kettu/*.apk "../dist/Discord-Kettu-CallRecorder-${VER}.apk"
+            echo "HAS_KETTU=1" >> "$GITHUB_ENV"
+          fi
+
+          mkdir -p out-plain
+          java -jar lspatch.jar discord.apk -m module.apk -l 2 -o out-plain -f
+          cp out-plain/*.apk "../dist/Discord-CallRecorder-${VER}.apk"
           cp module.apk ../dist/DiscordCallRecorder-module.apk
           ls -la ../dist
 
@@ -122,21 +132,24 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
           cat > notes.md <<NOTES
-          ## Discord ${DISCORD_VERSION} + Call Recorder + FX (без root)
+          ## Discord ${DISCORD_VERSION} + Kettu + Call Recorder (без root)
+
+          **Какой файл качать:**
+          - \`Discord-Kettu-CallRecorder-${DISCORD_VERSION}.apk\` — **как на iOS**: Discord + Kettu (плагины, темы) + запись звонков / войсмод / саундпад.
+          - \`Discord-CallRecorder-${DISCORD_VERSION}.apk\` — то же без Kettu.
 
           **Как установить:**
           1. Удали обычный Discord (у мода другая подпись — поверх не встанет).
-          2. Скачай \`Discord-CallRecorder-${DISCORD_VERSION}.apk\` ниже и установи.
-          3. Зайди в аккаунт, зайди в войс — нажми плавающую кнопку **● REC**.
+          2. Скачай нужный .apk ниже и установи.
+          3. Войди в аккаунт, зайди в войс — нажми плавающую кнопку **● REC** (её можно перетаскивать).
+             Kettu — в настройках Discord, раздел Kettu.
 
-          Внутри: запись войса (WAV), запись экрана + войса (MP4), войсмод (7 эффектов), саундпад в микрофон.
           Записи сохраняются в «Загрузки/DiscordRecordings».
-
-          \`DiscordCallRecorder-module.apk\` — только модуль, для LSPosed / LSPatch Manager (обычным людям не нужен).
+          \`DiscordCallRecorder-module.apk\` — только модуль, для LSPosed / LSPatch Manager.
           NOTES
           sed -i 's/^          //' notes.md
           gh release create latest dist/*.apk \
             --target "$GITHUB_SHA" \
-            --title "Discord ${DISCORD_VERSION} + Call Recorder (готовый APK)" \
+            --title "Discord ${DISCORD_VERSION} + Kettu + Call Recorder (готовый APK)" \
             --notes-file notes.md \
             --latest

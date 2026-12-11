@@ -42,10 +42,17 @@
 
 ## Установка
 
-### Вариант A — без root: готовый пропатченный Discord (LSPatch через GitHub Actions)
+### Самый простой — скачать готовый APK
+Открой **Releases → latest** и скачай:
+- `Discord-Kettu-CallRecorder-<версия>.apk` — как на iOS: Discord + **Kettu** + запись/войсмод/саундпад;
+- `Discord-CallRecorder-<версия>.apk` — то же без Kettu.
+
+Удали обычный Discord и установи скачанный файл. Релиз пересобирается автоматически (свежий Discord + последний Kettu).
+
+### Вариант A — без root: пропатчить свой Discord (LSPatch через GitHub Actions)
 1. Найди прямую ссылку на Discord APK (одиночный `.apk`, либо `.apks` / `.xapk` / `.apkm` со сплитами).
-2. **Actions** → **Patch Discord APK (LSPatch + module, no root)** → **Run workflow** → вставь ссылку.
-3. Скачай артефакт **`Discord-CallRecorder-patched`**.
+2. **Actions** → **Build ready Discord APK (release)** → **Run workflow** → вставь ссылку.
+3. Скачай готовый APK из **Releases → latest**.
 4. Удали оригинальный Discord (подпись другая) и установи пропатченный:
    - один `.apk` — обычной установкой;
    - несколько `.apk` (сплиты) — через **SAI** / **Split APKs Installer** (выбрать все файлы сразу).

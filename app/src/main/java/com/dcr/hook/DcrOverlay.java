@@ -23,6 +23,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
@@ -290,6 +291,26 @@ public final class DcrOverlay {
         return box;
     }
 
+    /** Показывает диалог шторкой снизу на всю ширину — как action sheet в iOS-версии. */
+    private static AlertDialog sheet(AlertDialog.Builder b) {
+        return sheet(b.create());
+    }
+
+    private static AlertDialog sheet(AlertDialog d) {
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setGravity(Gravity.BOTTOM);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        d.show();
+        if (w != null) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            w.setAttributes(lp);
+        }
+        return d;
+    }
+
     private static void alert(Activity a, String title, String message) {
         if (a == null || a.isFinishing()) return;
         new AlertDialog.Builder(a, THEME).setTitle(title).setMessage(message)
@@ -370,7 +391,7 @@ public final class DcrOverlay {
         b.setCustomTitle(titleView(b.getContext(), "Discord Call Recorder + FX", status));
         b.setItems(titles.toArray(new String[0]), (d, which) -> actions.get(which).run());
         b.setNegativeButton("Отмена", null);
-        b.show();
+        sheet(b);
     }
 
     private static void showSaved(Activity a, DcrRecordingStore.Item item) {
@@ -398,7 +419,7 @@ public final class DcrOverlay {
             d.dismiss();
         });
         b.setNegativeButton("Отмена", null);
-        b.show();
+        sheet(b);
     }
 
     /* ================================== саундпад ================================== */
@@ -505,7 +526,7 @@ public final class DcrOverlay {
         soundpadRefresh = rebuild;
         d.setOnDismissListener(x -> soundpadRefresh = null);
         rebuild.run();
-        d.show();
+        sheet(d);
     }
 
     private static void pickAudio(Activity a) {
@@ -637,7 +658,7 @@ public final class DcrOverlay {
         b.setCustomTitle(titleView(tc, "📁 Записи Discord", "Папка: Загрузки/" + DcrRecordingStore.FOLDER));
         b.setView(lv);
         b.setPositiveButton("Готово", null);
-        b.show();
+        sheet(b);
         reload[0].run();
     }
 }
