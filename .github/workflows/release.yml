@@ -27,11 +27,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (нужен LSPatch)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -51,7 +51,8 @@ jobs:
             gh api "repos/$1/releases?per_page=15" \
               --jq "[.[] | .assets[] | select(.name | test(\"$2\"))][0].browser_download_url // empty"
           }
-          lsp="$(pick JingMatrix/LSPatch '\\.jar$' || true)"
+          lsp="$(pick JingMatrix/LSPatch 'release\\.jar$' || true)"
+          [ -z "$lsp" ] && lsp="$(pick JingMatrix/LSPatch '\\.jar$' || true)"
           [ -z "$lsp" ] && lsp="$(pick LSPosed/LSPatch '\\.jar$' || true)"
           ape="$(pick REAndroid/APKEditor '\\.jar$' || true)"
           echo "LSPatch:   $lsp"
