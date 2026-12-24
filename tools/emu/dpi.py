@@ -95,5 +95,6 @@ def serve(c):
 
 
 s = socket.create_server(("0.0.0.0", A.port), backlog=128)
+note("START")
 while True:
     threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()

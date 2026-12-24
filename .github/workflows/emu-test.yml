@@ -77,6 +77,8 @@ jobs:
               sudo iptables -I DOCKER-USER -s "$IP" -p udp --dport 443 -j DROP ;;
             dpi)
               sudo sh -c "nohup python3 $PWD/tools/emu/dpi.py 443 $PWD/dpi.log >dpi.out 2>&1 &"
+              for i in $(seq 20); do sudo ss -ltnp | grep -q ':443 ' && break; sleep 0.5; done
+              cat dpi.out; sudo ss -ltnp | grep ':443 '   # без «провайдера» проверка не имеет смысла
               # всё, что идёт мимо «провайдера», закрыто
               for proto in tcp udp; do sudo iptables -I DOCKER-USER -s "$IP" -p $proto --dport 443 -j DROP; done ;;
           esac
