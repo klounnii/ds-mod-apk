@@ -23,6 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         android: [ '12.0.0_64only-latest', '14.0.0_64only-latest' ]
+        # open - обычный интернет; drop - серверы не отвечают (блокировка без VPN); reset - соединение рвётся
+        net: [ open, drop, reset ]
     steps:
       - uses: actions/checkout@v4
       - name: Download release APKs
@@ -57,10 +59,24 @@ jobs:
           done
           adb devices; docker ps -a
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+      - name: Network mode (${{ matrix.net }})
+        run: |
+          IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' android)"
+          case "${{ matrix.net }}" in
+            drop)
+              sudo iptables -I DOCKER-USER -s "$IP" -p tcp -m multiport --dports 80,443 -j DROP
+              sudo iptables -I DOCKER-USER -s "$IP" -p udp --dport 443 -j DROP ;;
+            reset)
+              sudo iptables -I DOCKER-USER -s "$IP" -p tcp -m multiport --dports 80,443 -j REJECT --reject-with tcp-reset
+              sudo iptables -I DOCKER-USER -s "$IP" -p udp --dport 443 -j REJECT ;;
+          esac
+          sudo iptables -L DOCKER-USER -n
       - name: Test
+        env:
+          DELAYS: ${{ matrix.net == 'open' && '10 15 15' || '10 20 30 60' }}
         run: bash tools/emu/test.sh apks out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emu-${{ matrix.android }}
+          name: emu-${{ matrix.android }}-${{ matrix.net }}
           path: out
