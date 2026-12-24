@@ -1,6 +1,7 @@
 name: Emulator start test
 
-# Ставит APK из релиза latest на эмулятор Android и проверяет, что Discord открывается.
+# Ставит APK из релиза latest на Android (arm64, redroid) и проверяет, что Discord открывается.
+# x86-эмулятор не годится: LSPatch внутри arm64-приложения под трансляцией не загружается.
 on:
   push:
     branches: [ 'claude/**' ]
@@ -12,12 +13,12 @@ permissions:
 
 jobs:
   start:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        api: [ 30, 34 ]
+        android: [ '12.0.0_64only-latest', '14.0.0_64only-latest' ]
     steps:
       - uses: actions/checkout@v4
       - name: Download release APKs
@@ -28,27 +29,35 @@ jobs:
           gh release download latest -p 'Discord-*.apk' -D tmp
           mv tmp/Discord-Kettu-*.apk apks/2-kettu.apk
           mv tmp/Discord-CallRecorder-*.apk apks/3-plain.apk
-          # контроль: тот же Discord с новым именем пакета, но без LSPatch и модулей
-          unzip -p apks/3-plain.apk assets/lspatch/origin.apk > apks/1-control.apk
           ls -la apks
-      - name: Enable KVM
+      - name: Tools and binder
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_5
-          ram-size: 4096M
-          disk-size: 8G
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          disable-animations: true
-          script: bash tools/emu/test.sh apks out
+          sudo apt-get update -q
+          sudo apt-get install -yq adb apksigner zipalign imagemagick "linux-modules-extra-$(uname -r)" | tail -3
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          lsmod | grep binder
+      - name: Control APK (Discord без LSPatch)
+        run: |
+          unzip -p apks/3-plain.apk assets/lspatch/origin.apk > c.apk
+          zipalign -f -p 4 c.apk c2.apk
+          keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias a -keyalg RSA -keysize 2048 -validity 1000 -dname CN=t
+          apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c2.apk
+      - name: Start Android
+        run: |
+          docker run -d --name android --privileged -p 5555:5555 redroid/redroid:${{ matrix.android }} \
+            androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
+            androidboot.redroid_gpu_mode=guest
+          for i in $(seq 60); do
+            adb connect localhost:5555 >/dev/null 2>&1
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 2
+          done
+          adb devices; docker ps -a
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+      - name: Test
+        run: bash tools/emu/test.sh apks out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emu-${{ matrix.api }}
+          name: emu-${{ matrix.android }}
           path: out
