@@ -44,3 +44,4 @@ for round in $(seq "${ROUNDS:-1}"); do for apk in "$APKS"/*.apk; do
 done; done
 echo "=================== ИТОГ"; cat "$OUT/summary.txt"
 exit $fail
+# режимы сети задаёт emu-test.yml (open / drop / reset)
