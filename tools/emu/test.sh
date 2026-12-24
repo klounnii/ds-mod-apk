@@ -43,3 +43,4 @@ done; done
 echo "=================== ИТОГ"; cat "$OUT/summary.txt"
 exit $fail
 # старый вариант пакета
+# java с раннера

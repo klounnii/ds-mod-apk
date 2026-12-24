@@ -45,12 +45,11 @@ jobs:
           unzip -p apks/3-plain.apk assets/lspatch/origin.apk > c.apk
           keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias a -keyalg RSA -keysize 2048 -validity 1000 -dname CN=t
           apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c.apk
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
       - name: ВРЕМЕННО - собрать прежний вариант (переименованный пакет)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          J="$(ls -d /usr/lib/jvm/*21* | head -1)"; export PATH="$J/bin:$PATH"; java -version
           gh api repos/klounnii/ds-mod-apk/contents/scripts/rename_package.py?ref=199fb92 -H "Accept: application/vnd.github.raw" > rename.py
           gh release download canary-492 -R JingMatrix/LSPatch -p 'lspatch-*-release.jar' -O lspatch.jar || curl -fsSL -o lspatch.jar https://github.com/JingMatrix/LSPatch/releases/download/canary-492/lspatch-v1.2-492-release.jar
           unzip -p apks/2-kettu.apk assets/lspatch/modules/com.dcr.callrecorder.apk > module.apk
