@@ -57,6 +57,7 @@ public class DcrTunnel {
     private final int[] wins = new int[MODES];
     private int opened, failed;
     private String lastError;
+    private final java.util.Set<String> loggedErrors = new java.util.HashSet<>();
 
     /* ---- точки расширения: Android-часть и тесты ---- */
 
@@ -236,7 +237,10 @@ public class DcrTunnel {
     }
 
     private static final class ConnectFailed extends IOException {
-        ConnectFailed(Throwable cause) { super("нет связи: " + cause); }
+        ConnectFailed(Throwable cause) {
+            super(cause instanceof java.net.SocketTimeoutException ? "сервер не отвечает"
+                    : cause instanceof java.net.ConnectException ? "сервер отказал в соединении" : "нет связи: " + cause);
+        }
     }
 
     private InetAddress[] resolveSorted(String host) throws IOException {
@@ -342,7 +346,7 @@ public class DcrTunnel {
         boolean fresh;
         synchronized (wins) {
             failed++;
-            fresh = !m.equals(lastError);
+            fresh = loggedErrors.size() < 30 && loggedErrors.add(m);
             lastError = m;
         }
         if (fresh) log("сеть: " + m);

@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.os.Build;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.IXposedHookZygoteInit;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -14,7 +16,30 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * Точка входа модуля (аналог __attribute__((constructor)) в DCRTweak.m).
  * Работает в LSPosed (root) и в LSPatch (без root — модуль встраивается прямо в Discord APK).
  */
-public class DcrEntry implements IXposedHookLoadPackage {
+public class DcrEntry implements IXposedHookLoadPackage, IXposedHookZygoteInit {
+
+    /**
+     * LSPatch открывает Discord из своей папки, и Android 11-12 проверяет весь его код в фоне.
+     * Там эта проверка гоняется со сборщиком мусора и роняет процесс (Runtime aborting,
+     * BackgroundVerificationTask -> ClassHierarchyAnalysis -> PushOntoMarkStack). Без неё классы
+     * проверяются по мере загрузки. Метод вызывается до создания загрузчика классов Discord.
+     */
+    @Override
+    public void initZygote(StartupParam startupParam) {
+        if (Build.VERSION.SDK_INT < 30 || Build.VERSION.SDK_INT > 32) return;
+        if (startupParam != null && startupParam.startsSystemServer) return;
+        try {
+            int n = XposedBridge.hookAllMethods(dalvik.system.DexFile.class, "verifyInBackgroundNative", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(null);
+                }
+            }).size();
+            DcrLog.i("фоновая проверка кода отключена: " + n);
+        } catch (Throwable t) {
+            DcrLog.e("verifyInBackground", t);
+        }
+    }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {

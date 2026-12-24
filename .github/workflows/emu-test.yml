@@ -15,10 +15,10 @@ permissions:
 jobs:
   start:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       ANDROID_SERIAL: localhost:5555
-      ROUNDS: 2   # падение может быть случайным: каждый APK запускается несколько раз
+      ROUNDS: ${{ matrix.net == 'open' && 2 || 4 }}   # падение может быть случайным: каждый APK запускается несколько раз
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +86,7 @@ jobs:
           adb shell 'for h in discord.com github.com; do echo "== $h"; timeout 6 nc -z -w 4 $h 443; echo "код $?"; done' || true
       - name: Test
         env:
-          DELAYS: ${{ matrix.net == 'drop' && '10 20 30 60' || '10 15 15' }}
+          DELAYS: ${{ matrix.net == 'drop' && '10 20 20' || '10 15 15' }}
           DPI_LOG: ${{ matrix.net == 'dpi' && 'dpi.log' || '' }}
         run: bash tools/emu/test.sh apks out
       - uses: actions/upload-artifact@v4
