@@ -5,8 +5,9 @@ name: Emulator start test
 on:
   push:
     branches: [ 'claude/**' ]
-    paths: [ 'tools/emu/**', '.github/workflows/emu-test.yml' ]
+    paths: [ 'tools/emu/**' ]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

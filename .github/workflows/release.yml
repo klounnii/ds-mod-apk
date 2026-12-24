@@ -137,29 +137,6 @@ jobs:
           rm -rf dec
           exit 0
 
-      - name: Own package name (installs next to the original Discord)
-        run: |
-          cd work
-          BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-          NEWPKG=com.klounnii.discord
-          set +e
-          python3 ../scripts/rename_package.py discord.apk renamed-raw.apk "$NEWPKG" "Discord klounnii" \
-            && "$BT/zipalign" -f -p 4 renamed-raw.apk renamed-aligned.apk \
-            && keytool -genkeypair -keystore pre.jks -storepass android -keypass android -alias pre -keyalg RSA \
-                 -keysize 2048 -validity 10000 -dname "CN=klounnii" -noprompt >/dev/null 2>&1 \
-            && "$BT/apksigner" sign --ks pre.jks --ks-pass pass:android --key-pass pass:android --ks-key-alias pre \
-                 --out renamed.apk renamed-aligned.apk \
-            && "$BT/aapt" dump badging renamed.apk | grep -q "package: name='$NEWPKG'"
-          if [ $? -eq 0 ]; then
-            "$BT/aapt" dump badging renamed.apk | grep -E "^package:|application-label:" | head -3
-            mv renamed.apk discord.apk
-            echo "PKG_RENAMED=1" >> "$GITHUB_ENV"
-          else
-            echo "::warning::Не удалось сменить имя пакета — мод встанет только вместо обычного Discord"
-          fi
-          rm -f renamed-raw.apk renamed-aligned.apk
-          exit 0
-
       - name: Embed modules with LSPatch
         run: |
           cd work
@@ -193,9 +170,9 @@ jobs:
           - \`Discord-CallRecorder-${DISCORD_VERSION}.apk\` — то же без Kettu.
 
           **Как установить:**
-          1. Скачай нужный .apk ниже и установи. Обычный Discord удалять **не нужно**: мод ставится рядом,
-             отдельным приложением «Discord klounnii» (пакет com.klounnii.discord). Старую копию мода (com.discord) можно удалить.
-          2. Войди в аккаунт. Push-уведомления и вход через Google в копии могут не работать — они привязаны к оригиналу.
+          1. **Сначала удали обычный Discord** (и старую копию «Discord klounnii», если стояла): у мода тот же пакет
+             com.discord, но другая подпись, поверх оригинала Android его не поставит. Нужен 64-битный телефон (arm64), Android 9+.
+          2. Скачай нужный .apk ниже, установи и войди в аккаунт.
           3. Нажми плавающую кнопку-логотип **klounnii** (её можно перетаскивать) — откроется меню
              как на iPhone: Запись / Голос / Звуки / Ещё. Kettu — в настройках Discord, раздел Kettu.
           4. **Откат** пишется сам во время звонка (1–45 мин) — «Сохранить» склеит последние минуты в MP4.
@@ -213,3 +190,8 @@ jobs:
             --title "Discord ${DISCORD_VERSION} + Kettu + Call Recorder (готовый APK)" \
             --notes-file notes.md \
             --latest
+
+  # Готовый APK ставится на настоящий arm64 Android: сборка красная, если Discord не открывается.
+  start-test:
+    needs: release
+    uses: ./.github/workflows/emu-test.yml
