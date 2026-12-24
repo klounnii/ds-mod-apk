@@ -23,8 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         android: [ '12.0.0_64only-latest', '14.0.0_64only-latest' ]
-        # open - обычный интернет; drop - серверы не отвечают (блокировка без VPN); reset - соединение рвётся
-        net: [ open, drop, reset ]
+        # open - обычный интернет; drop - серверы не отвечают совсем;
+        # dpi - «провайдер» рвёт соединения, где видно имя discord (tools/emu/dpi.py)
+        net: [ open, drop, dpi ]
     steps:
       - uses: actions/checkout@v4
       - name: Download release APKs
@@ -49,7 +50,15 @@ jobs:
           apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c.apk
       - name: Start Android
         run: |
-          docker run -d --name android --privileged -p 5555:5555 redroid/redroid:${{ matrix.android }} \
+          HOSTS=""
+          if [ "${{ matrix.net }}" = dpi ]; then
+            GW="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+            { echo "127.0.0.1 localhost"; echo "::1 ip6-localhost"
+              for h in discord.com www.discord.com ptb.discord.com canary.discord.com gateway.discord.gg remote-auth-gateway.discord.gg \
+                cdn.discordapp.com media.discordapp.net images-ext-1.discordapp.net dl.discordapp.net status.discord.com updates.discord.com; do echo "$GW $h"; done; } > hosts
+            chmod 644 hosts; HOSTS="-v $PWD/hosts:/system/etc/hosts:ro"
+          fi
+          docker run -d --name android --privileged $HOSTS -p 5555:5555 redroid/redroid:${{ matrix.android }} \
             androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
             androidboot.redroid_gpu_mode=guest
           for i in $(seq 60); do
@@ -66,16 +75,17 @@ jobs:
             drop)
               for port in 80 443; do sudo iptables -I DOCKER-USER -s "$IP" -p tcp --dport $port -j DROP; done
               sudo iptables -I DOCKER-USER -s "$IP" -p udp --dport 443 -j DROP ;;
-            reset)
-              # перенаправляем на закрытый порт хоста: он сразу отвечает RST
-              for port in 80 443; do sudo iptables -t nat -I PREROUTING -s "$IP" -p tcp --dport $port -j REDIRECT --to-ports 9; done
-              sudo iptables -I DOCKER-USER -s "$IP" -p udp --dport 443 -j DROP ;;
+            dpi)
+              sudo sh -c "nohup python3 $PWD/tools/emu/dpi.py 443 $PWD/dpi.log >dpi.out 2>&1 &"
+              # всё, что идёт мимо «провайдера», закрыто
+              for proto in tcp udp; do sudo iptables -I DOCKER-USER -s "$IP" -p $proto --dport 443 -j DROP; done ;;
           esac
-          sudo iptables -L DOCKER-USER -n; sudo iptables -t nat -L PREROUTING -n
+          sudo iptables -L DOCKER-USER -n
           adb shell 'for h in discord.com github.com; do echo "== $h"; timeout 6 nc -z -w 4 $h 443; echo "код $?"; done' || true
       - name: Test
         env:
-          DELAYS: ${{ matrix.net == 'open' && '10 15 15' || '10 20 30 60' }}
+          DELAYS: ${{ matrix.net == 'drop' && '10 20 30 60' || '10 15 15' }}
+          DPI_LOG: ${{ matrix.net == 'dpi' && 'dpi.log' || '' }}
         run: bash tools/emu/test.sh apks out
       - uses: actions/upload-artifact@v4
         if: always()

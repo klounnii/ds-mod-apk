@@ -442,6 +442,16 @@ final class DcrScreens {
         body.addView(box(a, gw));
         f.updaters.add(() -> gw.setText(DcrGateway.diagnostics().trim()));
 
+        body.addView(section(a, "Подключение без VPN", false));
+        TextView net = mono(a);
+        body.addView(box(a, net));
+        f.updaters.add(() -> net.setText(DcrNet.diagnostics()));
+
+        body.addView(section(a, "Вылеты", false));
+        TextView crash = mono(a);
+        body.addView(box(a, crash));
+        f.updaters.add(() -> crash.setText(DcrCrash.text()));
+
         LinearLayout logHead = hbox(a);
         logHead.addView(section(a, "Логи", false), weight(1));
         TextView cp = text(a, "Копировать всё", 13, BLURPLE, true);
@@ -465,7 +475,8 @@ final class DcrScreens {
         onTap(cp, v -> {
             StringBuilder sb = new StringBuilder();
             sb.append("klounnii · Discord ").append(buildStamp(a)).append("\n\n");
-            sb.append(audio.getText()).append("\n\n").append(DcrGateway.diagnostics()).append("\n");
+            sb.append(audio.getText()).append("\n\n").append(DcrGateway.diagnostics()).append("\n\n");
+            sb.append("Без VPN: ").append(DcrNet.diagnostics()).append("\n\nВылеты:\n").append(DcrCrash.text()).append("\n\n");
             for (String s : DcrLog.snapshot()) sb.append(s).append('\n');
             copy(a, "klounnii diagnostics", sb.toString());
         });

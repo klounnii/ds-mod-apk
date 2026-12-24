@@ -23,6 +23,7 @@ public class DcrEntry implements IXposedHookLoadPackage {
         if (lpparam.processName != null && !lpparam.processName.equals(lpparam.packageName)) return;
 
         DcrLog.i("loading into " + lpparam.packageName);
+        DcrNet.install();
         DcrAudioHook.install();
         DcrGateway.install(lpparam.classLoader);
         installActivityResultHook();

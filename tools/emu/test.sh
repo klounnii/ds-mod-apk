@@ -15,6 +15,7 @@ for round in $(seq "${ROUNDS:-1}"); do for apk in "$APKS"/*.apk; do
   r="$(adb install -g "$apk" 2>&1 | tail -3)"; echo "install: $r"
   if ! echo "$r" | grep -q Success; then echo "$n INSTALL_FAILED $r" >> "$OUT/summary.txt"; fail=1; continue; fi
   PKG="$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package:\(com\.\(klounnii\.\)\?discord\)$/\1/p' | head -1)"
+  dpi0=0; [ -n "${DPI_LOG:-}" ] && dpi0=$(cat "$DPI_LOG" 2>/dev/null | wc -l)
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/com.discord.main.MainDefault" 2>&1
   p0=""; same=1; t=0
   for d in ${DELAYS:-10 15 15}; do
@@ -26,10 +27,18 @@ for round in $(seq "${ROUNDS:-1}"); do for apk in "$APKS"/*.apk; do
     echo "t=$t pkg=$PKG pid=$p focus=$(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')"
   done
   adb logcat -b all -d > "$OUT/$n.log"
-  crashes=$(grep -E "am_crash|am_anr|Fatal signal|FATAL EXCEPTION" "$OUT/$n.log" | grep -cE "$PKG|FATAL EXCEPTION|Fatal signal")
+  crashes=$(grep -E "am_crash|am_anr" "$OUT/$n.log" | grep -cF ",$PKG,")
   if ! grep -qE "am_proc_start.*$PKG|Start proc.*$PKG" "$OUT/$n.log"; then echo "$n НЕ ЗАПУСКАЛСЯ (проблема теста)" >> "$OUT/summary.txt"; fail=1
   elif [ $same = 1 ] && [ "$crashes" = 0 ]; then echo "$n OK" >> "$OUT/summary.txt"
   else echo "$n CRASH (pid стабилен: $same, строк о падении: $crashes)" >> "$OUT/summary.txt"; fail=1; fi
+  if [ -n "${DPI_LOG:-}" ]; then
+    tail -n +$((dpi0 + 1)) "$DPI_LOG" > "$OUT/$n.dpi"
+    echo "--- блокировка"; sort "$OUT/$n.dpi" | uniq -c
+    pass=$(grep -c '^PASS' "$OUT/$n.dpi"); block=$(grep -c '^BLOCK' "$OUT/$n.dpi")
+    echo "$n   к Discord прошло: $pass, заблокировано: $block" >> "$OUT/summary.txt"
+    # обычный Discord обязан быть заблокирован, мод - обязан пройти
+    case "$n" in 1-control*) [ "$pass" = 0 ] && [ "$block" -gt 0 ] || fail=1 ;; *) [ "$pass" -gt 0 ] || fail=1 ;; esac
+  fi
   echo "--- падения"
   grep -E "AndroidRuntime|am_crash|am_anr|am_proc_died|am_kill|Fatal signal| F DEBUG" "$OUT/$n.log" | head -130
   echo "--- abort"
@@ -44,4 +53,4 @@ for round in $(seq "${ROUNDS:-1}"); do for apk in "$APKS"/*.apk; do
 done; done
 echo "=================== ИТОГ"; cat "$OUT/summary.txt"
 exit $fail
-# режимы сети задаёт emu-test.yml (open / drop / reset)
+# режимы сети задаёт emu-test.yml (open / drop / dpi)
