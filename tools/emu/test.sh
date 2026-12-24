@@ -15,7 +15,7 @@ for apk in "$APKS"/*.apk; do
   r="$(adb install -g "$apk" 2>&1 | tail -3)"; echo "install: $r"
   if ! echo "$r" | grep -q Success; then echo "$n INSTALL_FAILED $r" >> "$OUT/summary.txt"; fail=1; continue; fi
   PKG="$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package:\(com\.\(klounnii\.\)\?discord\)$/\1/p' | head -1)"
-  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 2>&1 | tail -1
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/com.discord.main.MainDefault" 2>&1
   p0=""; same=1; t=0
   for d in 10 15 20 25; do
     sleep $d; t=$((t + d))
@@ -27,7 +27,8 @@ for apk in "$APKS"/*.apk; do
   done
   adb logcat -b all -d > "$OUT/$n.log"
   crashes=$(grep -E "am_crash|am_anr|Fatal signal|FATAL EXCEPTION" "$OUT/$n.log" | grep -cE "$PKG|FATAL EXCEPTION|Fatal signal")
-  if [ $same = 1 ] && [ "$crashes" = 0 ]; then echo "$n OK" >> "$OUT/summary.txt"
+  if ! grep -qE "am_proc_start.*$PKG|Start proc.*$PKG" "$OUT/$n.log"; then echo "$n НЕ ЗАПУСКАЛСЯ (проблема теста)" >> "$OUT/summary.txt"; fail=1
+  elif [ $same = 1 ] && [ "$crashes" = 0 ]; then echo "$n OK" >> "$OUT/summary.txt"
   else echo "$n CRASH (pid стабилен: $same, строк о падении: $crashes)" >> "$OUT/summary.txt"; fail=1; fi
   echo "--- падения"
   grep -E "AndroidRuntime|am_crash|am_anr|am_proc_died|am_kill|Fatal signal| F DEBUG" "$OUT/$n.log" | head -130
