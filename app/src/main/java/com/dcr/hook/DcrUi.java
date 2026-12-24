@@ -531,13 +531,39 @@ final class DcrUi {
             path.reset();
             switch (icon) {
                 case LOGO: {
-                    r.set(s * 0.04f, s * 0.2f, s * 0.96f, s * 0.8f);
-                    cv.drawRoundRect(r, s * 0.18f, s * 0.18f, fill);
-                    fill.setColor(Color.BLACK);
-                    r.set(s * 0.24f, s * 0.38f, s * 0.42f, s * 0.62f);
-                    cv.drawRoundRect(r, s * 0.04f, s * 0.04f, fill);
-                    r.set(s * 0.58f, s * 0.38f, s * 0.76f, s * 0.62f);
-                    cv.drawRoundRect(r, s * 0.04f, s * 0.04f, fill);
+                    // лицо с объёмным градиентом и светящимися глазами — как DCRDrawLogo из iOS
+                    float fw = s * 0.88f, fh = fw * (540f / 580f);
+                    float fx = (s - fw) / 2f, fy = (s - fh) / 2f;
+                    float rad = fw * 0.26f;
+                    r.set(fx, fy, fx + fw, fy + fh);
+                    android.graphics.LinearGradient body = new android.graphics.LinearGradient(
+                            0, fy, 0, fy + fh, 0xFF5E5E6B, 0xFF25252D, android.graphics.Shader.TileMode.CLAMP);
+                    fill.setShader(body);
+                    cv.drawRoundRect(r, rad, rad, fill);
+                    fill.setShader(null);
+                    // светлый ободок, ярче сверху
+                    float line = Math.max(0.75f, fw * 0.016f);
+                    stroke.setShader(new android.graphics.LinearGradient(
+                            0, fy, 0, fy + fh, 0x99FFFFFF, 0x12FFFFFF, android.graphics.Shader.TileMode.CLAMP));
+                    stroke.setStrokeWidth(line);
+                    RectF rim = new RectF(fx + line / 2, fy + line / 2, fx + fw - line / 2, fy + fh - line / 2);
+                    cv.drawRoundRect(rim, rad, rad, stroke);
+                    stroke.setShader(null);
+                    // глаза со свечением (цвет = color)
+                    float e = fw * 0.214f, ey = fy + fh * 0.367f;
+                    float ex1 = fx + fw * 0.2f, ex2 = fx + fw * 0.586f;
+                    int glow = (color & 0x00FFFFFF) | 0x40000000;
+                    fill.setColor(glow);
+                    float gi = e * 0.5f;
+                    r.set(ex1 - gi, ey - gi, ex1 + e + gi, ey + e + gi);
+                    cv.drawRoundRect(r, (e + gi) * 0.27f, (e + gi) * 0.27f, fill);
+                    r.set(ex2 - gi, ey - gi, ex2 + e + gi, ey + e + gi);
+                    cv.drawRoundRect(r, (e + gi) * 0.27f, (e + gi) * 0.27f, fill);
+                    fill.setColor(color);
+                    r.set(ex1, ey, ex1 + e, ey + e);
+                    cv.drawRoundRect(r, e * 0.27f, e * 0.27f, fill);
+                    r.set(ex2, ey, ex2 + e, ey + e);
+                    cv.drawRoundRect(r, e * 0.27f, e * 0.27f, fill);
                     break;
                 }
                 case TARGET: {

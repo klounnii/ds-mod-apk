@@ -125,6 +125,69 @@ final class DcrRecorderEngine {
     private volatile boolean replaySaving;
     private long lastCallSeenMs;
     private volatile long callStartMs;
+    private final LevelTrack levels = new LevelTrack();
+
+    /**
+     * Громкость звонка, одно значение в секунду — для полоски-таймлайна «Отката»:
+     * где говорили, где было тихо. Повторяет DCRLevelTrack из iOS-версии.
+     */
+    private static final class LevelTrack {
+        static final int CAP = 46 * 60;          /* секунд истории (чуть больше максимума отката) */
+        private final byte[] sec = new byte[CAP];
+        private long total;                       /* секунд записано с последнего сброса */
+        private int accN;                         /* сэмплов в недописанной секунде */
+        private float accPeak;                    /* самый громкий блок в ней */
+
+        synchronized void reset() {
+            java.util.Arrays.fill(sec, (byte) 0);
+            total = 0;
+            accN = 0;
+            accPeak = 0;
+        }
+
+        /** Добавляет `frames` стерео-кадров; peak берётся по обоим каналам. */
+        synchronized void push(short[] stereo, int frames, int rate) {
+            for (int i = 0; i < frames; i++) {
+                int l = stereo[i * 2];
+                int rr = stereo[i * 2 + 1];
+                float a = Math.max(Math.abs(l), Math.abs(rr)) / 32768f;
+                if (a > accPeak) accPeak = a;
+                if (++accN >= rate) commit();
+            }
+        }
+
+        /** Добавляет `frames` кадров тишины: пауза в звонке сохраняет реальную длину. */
+        synchronized void pushSilence(int frames, int rate) {
+            for (int i = 0; i < frames; i++) if (++accN >= rate) commit();
+        }
+
+        private void commit() {
+            /* лёгкая кривая, чтобы тихая речь была видна */
+            float v = (float) Math.sqrt(Math.min(1f, accPeak * 1.4f));
+            sec[(int) (total % CAP)] = (byte) Math.max(0, Math.min(255, Math.round(v * 255)));
+            total++;
+            accN = 0;
+            accPeak = 0;
+        }
+
+        synchronized double seconds() { return total; }
+
+        /** `n` столбиков по `step` секунд, первый с `from` (секунды с начала), значения 0..1. */
+        synchronized void bars(double from, double step, float[] out, int n) {
+            for (int i = 0; i < n; i++) {
+                double s0 = from + i * step, s1 = s0 + step;
+                int a = (int) Math.floor(s0), b = (int) Math.ceil(s1);
+                float peak = 0;
+                int cnt = 0;
+                for (int s = a; s < b; s++) {
+                    if (s < 0 || s >= total || s < total - CAP) continue;
+                    peak = Math.max(peak, (sec[(int) (s % CAP)] & 0xFF) / 255f);
+                    cnt++;
+                }
+                out[i] = cnt > 0 ? peak : 0;
+            }
+        }
+    }
 
     private static final class Segment {
         final File file;
@@ -258,6 +321,12 @@ final class DcrRecorderEngine {
     /** Сколько секунд «Отката» уже накоплено. */
     long replayAvailableSec() { return replayAvailableUs / 1_000_000L; }
 
+    /** Часы звонка: секунды с начала «Отката» (растут и когда буфер уже полный). */
+    double replayClockSec() { return levels.seconds(); }
+
+    /** `n` столбиков громкости по `step` секунд, первый с `from` (секунды с начала отката). */
+    void replayLevels(float[] out, int n, double from, double step) { levels.bars(from, step, out, n); }
+
     /** Секунды с начала текущего звонка (0 — не в войсе). */
     long callSeconds() {
         long s = callStartMs;
@@ -344,6 +413,10 @@ final class DcrRecorderEngine {
             DcrPcm.mix(remoteBuf, nR, micBuf, nM, includeMicrophone, mixedBuf, samples);
             if (mode == MODE_VOICE) wav.writeSamples(mixedBuf, 0, samples);
             if (sessionActive) aacFifo.write(mixedBuf, 0, samples);
+            if (replayRecording) {
+                if (nR > 0 || nM > 0) levels.push(mixedBuf, frames, DcrPcm.TARGET_SAMPLE_RATE);
+                else levels.pushSilence(frames, DcrPcm.TARGET_SAMPLE_RATE);
+            }
             pumpWritten += frames;
         }
     }
@@ -722,6 +795,7 @@ final class DcrRecorderEngine {
 
     private void startReplay() {
         if (!replaySaving) cleanupReplayDir();
+        levels.reset();
         replayCur = null;
         replayRecording = true;
         requestKeyFrame();
@@ -789,7 +863,13 @@ final class DcrRecorderEngine {
     }
 
     /** Сохраняет последние N минут «Отката» в один MP4. */
-    void saveReplay(StopCallback cb) {
+    void saveReplay(StopCallback cb) { saveReplay(DcrPrefs.replayMinutes() * 60L, 0, cb); }
+
+    /**
+     * Сохраняет кусочек «Отката» в один MP4: длиной {@code lenSec} секунд, который кончается
+     * {@code agoSec} секунд назад (0 — у «сейчас»). Так работает перетаскиваемый таймлайн.
+     */
+    void saveReplay(long lenSec, long agoSec, StopCallback cb) {
         worker.post(() -> {
             if (replaySaving) { postStop(cb, null, "Уже сохраняю…"); return; }
             if (sessionActive) {
@@ -802,13 +882,17 @@ final class DcrRecorderEngine {
             if (replayRecording) requestKeyFrame();
             if (segments.isEmpty()) { postStop(cb, null, "Пока нечего сохранять — откат пишется во время звонка"); return; }
             final List<Segment> snap = new ArrayList<>(segments);
-            final long wantUs = DcrPrefs.replayMinutes() * 60_000_000L;
+            long total = 0;
+            for (Segment s : snap) total += s.durUs;
+            long want = lenSec <= 0 ? total : lenSec * 1_000_000L;
+            final long endUs = Math.max(0, total - agoSec * 1_000_000L);
+            final long startUs = Math.max(0, endUs - want);
             replaySaving = true;
             new Thread(() -> {
                 File out = new File(DcrRecordingStore.privateDir(app), makeName("Replay", "mp4"));
                 String err = null;
                 try {
-                    concat(snap, wantUs, out);
+                    concat(snap, startUs, endUs, out);
                 } catch (Throwable t) {
                     DcrLog.e("откат: склейка", t);
                     err = "Не удалось склеить откат: " + t.getMessage();
@@ -830,11 +914,9 @@ final class DcrRecorderEngine {
         });
     }
 
-    /** Склеивает сегменты, оставляя последние wantUs микросекунд (с ближайшего ключевого кадра). */
-    private static void concat(List<Segment> segs, long wantUs, File out) throws Exception {
-        long total = 0;
-        for (Segment s : segs) total += s.durUs;
-        long cutUs = Math.max(0, total - wantUs);
+    /** Склеивает сегменты, оставляя окно [startUs, endUs] времени звонка (с ближайшего ключевого кадра). */
+    private static void concat(List<Segment> segs, long startUs, long endUs, File out) throws Exception {
+        long cutUs = Math.max(0, startUs);
 
         MediaMuxer mux = null;
         int vt = -1, at = -1;
@@ -845,6 +927,7 @@ final class DcrRecorderEngine {
         int written = 0;
         try {
             for (Segment s : segs) {
+                if (offset > endUs) break;                 // дальше — уже за концом окна
                 if (offset + s.durUs < cutUs) {
                     offset += s.durUs + 50_000L;
                     continue;
@@ -880,6 +963,7 @@ final class DcrRecorderEngine {
                         boolean sync = (fl & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
                         if (t > segMax) segMax = t;
                         long g = t + offset;
+                        if (g > endUs + 200_000L) break;    // за концом окна — на следующий сегмент
                         if (base < 0) {
                             if (g < cutUs || !isV || !sync) { ex.advance(); continue; }
                             base = g;

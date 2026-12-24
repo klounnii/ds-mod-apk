@@ -225,6 +225,8 @@ final class DcrTabs {
             }
         });
 
+        if (DcrPrefs.replayEnabled()) body.addView(replayCard(f), gap(a, 12));
+
         body.addView(section(a, "В войсе", false));
         body.addView(voiceCard(f), gap(a, 12));
 
@@ -251,8 +253,6 @@ final class DcrTabs {
                 win.subtitle.setTextColor(FAINT);
             }
         });
-
-        if (DcrPrefs.replayEnabled()) body.addView(replayCard(f), gap(a, 12));
 
         ListRow saved = listRow(a, IconView.FOLDER, YELLOW, "Сохранённые записи", null, null);
         tappable(saved.root, v -> DcrSheet.showRecordings(a));
@@ -383,112 +383,112 @@ final class DcrTabs {
     }
 
     /** Карточка «Откат»: ползунок 1–45 мин, быстрые кнопки, «Сохранить последние N мин». */
+    /** Короткая длительность: «30с», «1:35», «5 мин», «1.5 ч» — как DCRShortSpan из iOS. */
+    static String shortSpan(double t) {
+        if (t < 60) return Math.round(t) + " с";
+        if (t < 600 && Math.abs(t - Math.round(t / 60.0) * 60.0) >= 1) return DcrSheet.mmss(Math.round(t));
+        if (t < 3600) return Math.round(t / 60.0) + " мин";
+        double h = t / 3600.0;
+        return (h % 1.0) < 0.05 ? Math.round(h) + " ч" : String.format(Locale.US, "%.1f ч", h);
+    }
+
     static LinearLayout replayCard(DcrSheet.Frame f) {
         Activity a = f.activity;
         DcrRecorderEngine eng = DcrRecorderEngine.get();
         LinearLayout card = vbox(a);
-        card.setBackground(roundStroke(SURFACE, dp(a, 20), dp(a, 1), CARD_STROKE));
+        card.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
         card.setPadding(dp(a, 14), dp(a, 14), dp(a, 14), dp(a, 14));
+
+        // шапка
         LinearLayout head = hbox(a);
         FrameLayout tile = new FrameLayout(a);
-        tile.setBackground(round(YELLOW, dp(a, 13)));
-        tile.addView(new IconView(a, IconView.HISTORY, 0xFF0A0A0B), new FrameLayout.LayoutParams(dp(a, 19), dp(a, 19), Gravity.CENTER));
-        head.addView(tile, lp(dp(a, 40), dp(a, 40)));
+        tile.setBackground(round(alpha(YELLOW, 0.17f), dp(a, 9)));
+        tile.addView(new IconView(a, IconView.HISTORY, YELLOW), new FrameLayout.LayoutParams(dp(a, 15), dp(a, 15), Gravity.CENTER));
+        head.addView(tile, lp(dp(a, 30), dp(a, 30)));
         LinearLayout texts = vbox(a);
         texts.setPadding(dp(a, 12), 0, 0, 0);
-        texts.addView(text(a, "Откат", 16, TEXT, true));
-        TextView sub = text(a, "пишется само во время звонка, до 45 мин · видео как на ПК", 12, FAINT, false);
+        texts.addView(text(a, "Откат", 15, TEXT, true));
+        TextView sub = text(a, "", 12, FAINT, false);
         sub.setPadding(0, dp(a, 2), 0, 0);
         texts.addView(sub);
         head.addView(texts, weight(1));
         card.addView(head);
 
-        LinearLayout sliderRow = hbox(a);
-        IosSlider bar = new IosSlider(a, 45);
-        sliderRow.addView(bar, weight(1));
-        TextView value = text(a, "", 16, YELLOW, true);
-        value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        value.setMinWidth(dp(a, 58));
-        sliderRow.addView(value);
-        card.addView(sliderRow, lpMargins(-1, -2, 0, dp(a, 8), 0, 0));
+        // таймлайн-волна
+        DcrReplayTimeline tl = new DcrReplayTimeline(a);
+        card.addView(tl, lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
 
+        // «момент» + «К сейчас»
+        LinearLayout momentRow = hbox(a);
+        TextView moment = text(a, "", 13, TEXT2, true);
+        moment.setTypeface(android.graphics.Typeface.MONOSPACE);
+        momentRow.addView(moment, weight(1));
+        TextView nowBtn = text(a, "К сейчас", 12, YELLOW, true);
+        nowBtn.setPadding(dp(a, 8), dp(a, 4), dp(a, 4), dp(a, 4));
+        momentRow.addView(nowBtn);
+        card.addView(momentRow, lpMargins(-1, -2, dp(a, 2), dp(a, 8), 0, 0));
+
+        // чипсы длины
         LinearLayout chips = hbox(a);
         List<TextView> chipViews = new ArrayList<>();
-        for (int i = 0; i < DcrPrefs.REPLAY_STEPS.length; i++) {
-            TextView c = text(a, String.valueOf(DcrPrefs.REPLAY_STEPS[i]), 14, TEXT, true);
+        for (int i = 0; i < DcrPrefs.REPLAY_LENGTHS.length; i++) {
+            TextView c = text(a, DcrPrefs.REPLAY_LEN_LABELS[i], 12, TEXT2, true);
             c.setGravity(Gravity.CENTER);
-            c.setMinHeight(dp(a, 32));
+            c.setMinHeight(dp(a, 30));
             LinearLayout.LayoutParams p = weight(1);
-            p.setMargins(i == 0 ? 0 : dp(a, 3), 0, i == DcrPrefs.REPLAY_STEPS.length - 1 ? 0 : dp(a, 3), 0);
+            p.setMargins(i == 0 ? 0 : dp(a, 2.5f), 0, i == DcrPrefs.REPLAY_LENGTHS.length - 1 ? 0 : dp(a, 2.5f), 0);
             chips.addView(c, p);
             chipViews.add(c);
         }
-        card.addView(chips, lpMargins(-1, -2, 0, dp(a, 6), 0, 0));
+        card.addView(chips, lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
 
-        TextView status = text(a, "", 12, FAINT, false);
-        status.setVisibility(View.GONE);
-        card.addView(status, lpMargins(-1, -2, dp(a, 2), dp(a, 10), 0, 0));
-
-        LinearLayout save = bigButton(a, IconView.DOWNLOAD, "Пока нечего сохранять", YELLOW, 0xFF0A0A0B);
+        // кнопка сохранить
+        LinearLayout save = bigButton(a, IconView.DOWNLOAD, "Пока нечего сохранять", alpha(YELLOW, 0.18f), 0xFFF3BE5E);
+        ((GradientDrawable) save.getBackground()).setStroke(dp(a, 1), alpha(YELLOW, 0.38f));
         card.addView(save, lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
 
-        final boolean[] first = {true};
-        Runnable refreshPick = () -> {
-            int cur = DcrPrefs.replayMinutes();
+        TextView tip = text(a, "Без меню: удержи плавающую кнопку — откат сохранится сразу", 11, FAINT, false);
+        tip.setGravity(Gravity.CENTER);
+        card.addView(tip, lpMargins(-1, -2, 0, dp(a, 9), 0, 0));
+
+        Runnable refreshChips = () -> {
+            int cur = DcrPrefs.replayLengthSec();
             for (int i = 0; i < chipViews.size(); i++) {
-                boolean on = DcrPrefs.REPLAY_STEPS[i] == cur;
+                boolean on = DcrPrefs.REPLAY_LENGTHS[i] == cur;
                 TextView c = chipViews.get(i);
-                int bgTo = on ? YELLOW : alpha(YELLOW, 0.14f);
-                int fgTo = on ? 0xFF0A0A0B : YELLOW;
-                Object prev = c.getTag();
-                GradientDrawable g = c.getBackground() instanceof GradientDrawable ? (GradientDrawable) c.getBackground() : null;
-                if (g == null || prev == null) {
-                    c.setBackground(round(bgTo, dp(a, 10)));
-                    c.setTextColor(fgTo);
-                } else if ((Integer) prev != bgTo) {
-                    final int bgFrom = (Integer) prev;
-                    final int fgFrom = bgFrom == YELLOW ? 0xFF0A0A0B : YELLOW;
-                    ValueAnimator ca = ValueAnimator.ofFloat(0f, 1f);
-                    ca.setDuration(200);
-                    ca.addUpdateListener(x -> {
-                        float t = (Float) x.getAnimatedValue();
-                        g.setColor(lerpColor(bgFrom, bgTo, t));
-                        c.setTextColor(lerpColor(fgFrom, fgTo, t));
-                    });
-                    ca.start();
-                }
-                c.setTag(bgTo);
+                c.setBackground(roundStroke(on ? alpha(YELLOW, 0.2f) : 0x0DFFFFFF, dp(a, 10),
+                        dp(a, 1), on ? alpha(YELLOW, 0.6f) : 0x00000000));
+                c.setTextColor(on ? YELLOW : TEXT2);
             }
-            if (bar.index() != cur - 1) bar.setIndex(cur - 1, !first[0]);
-            first[0] = false;
-            value.setText(cur + " мин");
         };
         for (int i = 0; i < chipViews.size(); i++) {
-            final int m = DcrPrefs.REPLAY_STEPS[i];
+            final int len = DcrPrefs.REPLAY_LENGTHS[i];
             onTap(chipViews.get(i), v -> {
-                DcrPrefs.setReplayMinutes(m);
-                eng.onReplayMinutesChanged();
-                refreshPick.run();
+                DcrPrefs.setReplayLengthSec(len);
+                tl.followNow = true;
+                refreshChips.run();
                 f.runUpdaters();
             });
         }
-        bar.setOnChange((idx, done) -> {
-            DcrPrefs.setReplayMinutes(idx + 1);
-            refreshPick.run();
-            if (done) {
-                eng.onReplayMinutesChanged();
-                f.runUpdaters();
-            }
+        onTap(nowBtn, v -> {
+            tl.followNow = true;
+            f.runUpdaters();
         });
-        refreshPick.run();
+        tl.setOnChange((resized, done) -> {
+            if (resized || tl.followNow) {
+                double len = tl.clipEnd - tl.clipStart;
+                if (tl.followNow && tl.clipStart <= tl.oldest + 0.5) len = 0;   // растянуто на весь звонок
+                DcrPrefs.setReplayLengthSec((int) Math.round(len));
+                refreshChips.run();
+            }
+            updateReplayCard(eng, tl, moment, nowBtn, chipViews, save);
+        });
 
         onTap(save, v -> {
-            if (eng.isReplaySaving()) return;
-            if (eng.replayAvailableSec() <= 0) {
-                DcrSheet.toast(a, "Откат пишется сам во время звонка — зайди в войс");
-                return;
-            }
-            eng.saveReplay((item, err) -> {
+            if (eng.isReplaySaving() || tl.now - tl.oldest < 1) return;
+            long len = Math.max(1, Math.round(tl.clipEnd - tl.clipStart));
+            long ago = Math.max(0, Math.round(tl.now - tl.clipEnd));
+            eng.saveReplay(len, ago, (item, err) -> {
                 Activity t = DcrSheet.top(a);
                 if (err != null) DcrSheet.message(t, "Откат", err);
                 else if (item != null) DcrSheet.showSaved(t, item);
@@ -497,27 +497,57 @@ final class DcrTabs {
             f.runUpdaters();
         });
 
+        refreshChips.run();
         f.updaters.add(() -> {
-            long avail = eng.replayAvailableSec();
-            long want = DcrPrefs.replayMinutes() * 60L;
-            if (eng.isReplayRecording()) {
-                setStatus(status, "Пишется · накоплено " + DcrSheet.mmss(avail) + " из " + DcrSheet.mmss(want), RED);
-                status.setVisibility(View.VISIBLE);
-            } else if (avail > 0) {
-                setStatus(status, "Звонок закончился · можно сохранить " + DcrSheet.mmss(avail), YELLOW);
-                status.setVisibility(View.VISIBLE);
-            } else {
-                status.setVisibility(View.GONE);
-            }
-            String label;
-            boolean ready = avail > 0 || eng.isReplaySaving();
-            if (eng.isReplaySaving()) label = "Сохраняю…";
-            else if (avail <= 0) label = "Пока нечего сохранять";
-            else if (avail >= want) label = "Сохранить последние " + DcrPrefs.replayMinutes() + " мин";
-            else label = "Сохранить откат · " + DcrSheet.mmss(avail);
-            setBigButton(save, label, ready ? YELLOW : alpha(YELLOW, 0.16f), ready ? 0xFF0A0A0B : alpha(YELLOW, 0.75f));
+            sub.setText(replaySubtitle(eng));
+            updateReplayCard(eng, tl, moment, nowBtn, chipViews, save);
         });
         return card;
+    }
+
+    private static String replaySubtitle(DcrRecorderEngine eng) {
+        long av = eng.replayAvailableSec();
+        if (av < 1) return "пишется сам весь звонок · видео как на ПК";
+        return "записано " + DcrSheet.mmss(av) + " звонка" + (eng.isReplayRecording() ? " · + видео" : "");
+    }
+
+    private static void updateReplayCard(DcrRecorderEngine eng, DcrReplayTimeline tl, TextView moment,
+                                         TextView nowBtn, List<TextView> chips, LinearLayout save) {
+        double now = eng.replayClockSec();
+        double av = Math.min(now, eng.replayAvailableSec());
+        int prefLen = DcrPrefs.replayLengthSec();
+        double len = prefLen;
+        if (now < tl.now) tl.followNow = true;            // начался новый звонок
+        tl.now = now;
+        tl.oldest = now - av;
+        if (!tl.dragging()) {
+            double eff = (len <= 0 || len > av) ? av : len;
+            double end = tl.followNow ? now : Math.max(tl.oldest + eff, Math.min(now, tl.clipEnd));
+            tl.clipEnd = end;
+            tl.clipStart = Math.max(tl.oldest, end - eff);
+        }
+        tl.setAlpha(av >= 1 ? 1f : 0.5f);
+        tl.refresh();
+
+        double st = tl.clipStart, en = tl.clipEnd, ago = Math.max(0, now - en);
+        nowBtn.setVisibility(tl.followNow || av < 1 ? View.GONE : View.VISIBLE);
+        moment.setText(av < 1 ? "Появится, когда пойдёт звонок"
+                : ago < 1 ? DcrSheet.mmss(Math.round(st)) + " – сейчас"
+                : DcrSheet.mmss(Math.round(st)) + " – " + DcrSheet.mmss(Math.round(en)) + " · " + shortSpan(ago) + " назад");
+        for (int i = 0; i < chips.size(); i++) {
+            chips.get(i).setAlpha(DcrPrefs.REPLAY_LENGTHS[i] == 0 || DcrPrefs.REPLAY_LENGTHS[i] <= Math.max(av, 1) ? 1f : 0.45f);
+        }
+
+        String label;
+        boolean ready = av >= 1 || eng.isReplaySaving();
+        if (eng.isReplaySaving()) label = "Сохраняю…";
+        else if (av < 1) label = "Пока нечего сохранять";
+        else if (en - st >= av - 0.5) label = "Сохранить весь звонок · " + DcrSheet.mmss(Math.round(av));
+        else if (ago < 1) label = "Сохранить последние " + shortSpan(en - st);
+        else label = "Сохранить этот момент · " + shortSpan(en - st);
+        setBigButton(save, label, ready ? alpha(YELLOW, 0.18f) : alpha(YELLOW, 0.1f), ready ? 0xFFF3BE5E : alpha(0xFFF3BE5E, 0.6f));
+        if (save.getBackground() instanceof GradientDrawable)
+            ((GradientDrawable) save.getBackground()).setStroke(dp(save.getContext(), 1), alpha(YELLOW, ready ? 0.38f : 0.2f));
     }
 
     static void requestOverlayPermission(Activity a) {

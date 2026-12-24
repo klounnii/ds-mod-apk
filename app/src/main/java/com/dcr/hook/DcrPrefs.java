@@ -45,10 +45,17 @@ final class DcrPrefs {
     static void setReplayEnabled(boolean v) { put("replay_enabled", v); }
 
     static int replayMinutes() {
-        int m = getInt("replay_minutes", 5);
-        return m >= 1 && m <= 45 ? m : 5;
+        int m = getInt("replay_minutes", 45);
+        return m >= 1 && m <= 45 ? m : 45;
     }
     static void setReplayMinutes(int v) { put("replay_minutes", v); }
+
+    /* Длина сохраняемого кусочка в секундах (0 — весь звонок). Чипсы как на iOS. */
+    static final int[] REPLAY_LENGTHS = {30, 60, 300, 600, 900, 1800, 0};
+    static final String[] REPLAY_LEN_LABELS = {"30с", "1м", "5м", "10м", "15м", "30м", "всё"};
+
+    static int replayLengthSec() { return getInt("replay_length_sec", 60); }
+    static void setReplayLengthSec(int v) { put("replay_length_sec", v); }
 
     static boolean voiceWindow() { return getBool("voice_window", true); }
     static void setVoiceWindow(boolean v) { put("voice_window", v); }

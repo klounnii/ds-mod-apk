@@ -77,6 +77,31 @@ public class ShotTest {
         Field cs = eng.getClass().getDeclaredField("callStartMs");
         cs.setAccessible(true);
         cs.setLong(eng, on ? SystemClock.elapsedRealtime() - 754_000L : 0L);
+        if (on) seedReplay(eng);
+    }
+
+    /** Наполняет «Откат» фейковой волной, чтобы таймлайн был виден на скриншоте. */
+    private static void seedReplay(Object eng) throws Exception {
+        Field lvF = eng.getClass().getDeclaredField("levels");
+        lvF.setAccessible(true);
+        Object track = lvF.get(eng);
+        Field secF = track.getClass().getDeclaredField("sec");
+        secF.setAccessible(true);
+        byte[] sec = (byte[]) secF.get(track);
+        int total = 300;
+        for (int i = 0; i < total && i < sec.length; i++) {
+            double v = 0.18 + 0.7 * Math.abs(Math.sin(i * 0.21)) * Math.abs(Math.cos(i * 0.07));
+            sec[i] = (byte) Math.round(Math.min(1, v) * 255);
+        }
+        Field totF = track.getClass().getDeclaredField("total");
+        totF.setAccessible(true);
+        totF.setLong(track, total);
+        Field rr = eng.getClass().getDeclaredField("replayRecording");
+        rr.setAccessible(true);
+        rr.setBoolean(eng, true);
+        Field av = eng.getClass().getDeclaredField("replayAvailableUs");
+        av.setAccessible(true);
+        av.setLong(eng, total * 1_000_000L);
     }
 
     private static Dialog openSheet(Activity a, int tab) throws Exception {
