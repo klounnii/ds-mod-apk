@@ -3,6 +3,7 @@
 # 1-control — тот же Discord без LSPatch: если падает и он, дело не в моде.
 # Использование: test.sh <папка с apk> <папка для результатов>
 set -u
+: "${ANDROID_SERIAL:=localhost:5555}"; export ANDROID_SERIAL
 APKS="$1"; OUT="$2"; mkdir -p "$OUT"
 echo "SDK $(adb shell getprop ro.build.version.sdk) ABI $(adb shell getprop ro.product.cpu.abilist)" | tee "$OUT/summary.txt"
 fail=0
