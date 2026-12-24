@@ -34,15 +34,14 @@ jobs:
       - name: Tools and binder
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq adb apksigner zipalign imagemagick >/dev/null
+          sudo apt-get install -yq adb apksigner imagemagick >/dev/null
           sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           lsmod | grep binder
       - name: Control APK (Discord без LSPatch)
         run: |
           unzip -p apks/3-plain.apk assets/lspatch/origin.apk > c.apk
-          zipalign -f -p 4 c.apk c2.apk
           keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias a -keyalg RSA -keysize 2048 -validity 1000 -dname CN=t
-          apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c2.apk
+          apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c.apk
       - name: Start Android
         run: |
           docker run -d --name android --privileged -p 5555:5555 redroid/redroid:${{ matrix.android }} \

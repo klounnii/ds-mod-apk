@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Ставит APK на Android (arm64), запускает и проверяет, что приложение не падает.
+# 1-control — тот же Discord без LSPatch: если падает и он, дело не в моде.
 # Использование: test.sh <папка с apk> <папка для результатов>
 set -u
 APKS="$1"; OUT="$2"; mkdir -p "$OUT"
