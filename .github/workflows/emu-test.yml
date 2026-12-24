@@ -33,7 +33,7 @@ jobs:
       - name: Tools and binder
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq adb apksigner zipalign imagemagick "linux-modules-extra-$(uname -r)" | tail -3
+          sudo apt-get install -yq adb apksigner zipalign imagemagick >/dev/null
           sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           lsmod | grep binder
       - name: Control APK (Discord без LSPatch)
