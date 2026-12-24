@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 25
     env:
       ANDROID_SERIAL: localhost:5555
+      ROUNDS: 4   # падение может быть случайным: каждый APK запускается несколько раз
     strategy:
       fail-fast: false
       matrix:

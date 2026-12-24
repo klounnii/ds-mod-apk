@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Ставит APK на Android (arm64), запускает и проверяет, что приложение не падает.
 # 1-control — тот же Discord без LSPatch: если падает и он, дело не в моде.
-# Использование: test.sh <папка с apk> <папка для результатов>
+# Использование: ROUNDS=3 test.sh <папка с apk> <папка для результатов>
 set -u
 : "${ANDROID_SERIAL:=localhost:5555}"; export ANDROID_SERIAL
 APKS="$1"; OUT="$2"; mkdir -p "$OUT"
 echo "SDK $(adb shell getprop ro.build.version.sdk) ABI $(adb shell getprop ro.product.cpu.abilist)" | tee "$OUT/summary.txt"
 fail=0
-for apk in "$APKS"/*.apk; do
-  n="$(basename "$apk" .apk)"
+for round in $(seq "${ROUNDS:-1}"); do for apk in "$APKS"/*.apk; do
+  n="$(basename "$apk" .apk)-$round"
   echo "=================== $n"
   for p in com.discord com.klounnii.discord; do adb uninstall $p >/dev/null 2>&1; done
   adb logcat -G 16M; adb logcat -b all -c
@@ -17,7 +17,7 @@ for apk in "$APKS"/*.apk; do
   PKG="$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package:\(com\.\(klounnii\.\)\?discord\)$/\1/p' | head -1)"
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/com.discord.main.MainDefault" 2>&1
   p0=""; same=1; t=0
-  for d in 10 15 20 25; do
+  for d in 10 15 15; do
     sleep $d; t=$((t + d))
     p="$(adb shell pidof "$PKG" | tr -d '\r')"
     [ -z "$p0" ] && p0="$p"
@@ -32,11 +32,13 @@ for apk in "$APKS"/*.apk; do
   else echo "$n CRASH (pid стабилен: $same, строк о падении: $crashes)" >> "$OUT/summary.txt"; fail=1; fi
   echo "--- падения"
   grep -E "AndroidRuntime|am_crash|am_anr|am_proc_died|am_kill|Fatal signal| F DEBUG" "$OUT/$n.log" | head -130
+  echo "--- abort"
+  grep -E "runtime\.cc|Abort message|abort_message|JNI DETECTED|Check failed|lowmemorykiller| F libc| F com\.discord" "$OUT/$n.log" | awk '!seen[substr($0,32)]++' | cut -c1-300 | head -160
   echo "--- LSPatch / модули / ReactNative"
   grep -E "LSPatch|LSPosed|LSPlant|DCR|Kettu|Revenge|Xposed|ReactNativeJS|SoLoader|Resources\\\$NotFound" "$OUT/$n.log" | cut -c1-260 | head -90
   # картинка в лог (артефакты доступны не отовсюду)
   convert "$OUT/$n-$t.png" -resize 400x -quality 70 "$OUT/$n.jpg" 2>/dev/null \
     && { echo "IMG-BEGIN $n"; base64 -w 4000 "$OUT/$n.jpg"; echo "IMG-END"; }
-done
+done; done
 echo "=================== ИТОГ"; cat "$OUT/summary.txt"
 exit $fail
