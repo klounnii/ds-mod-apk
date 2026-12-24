@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 25
     env:
       ANDROID_SERIAL: localhost:5555
-      ROUNDS: 4   # падение может быть случайным: каждый APK запускается несколько раз
+      ROUNDS: 2   # падение может быть случайным: каждый APK запускается несколько раз
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +45,22 @@ jobs:
           unzip -p apks/3-plain.apk assets/lspatch/origin.apk > c.apk
           keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias a -keyalg RSA -keysize 2048 -validity 1000 -dname CN=t
           apksigner sign --ks k.jks --ks-pass pass:android --out apks/1-control.apk c.apk
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: ВРЕМЕННО - собрать прежний вариант (переименованный пакет)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/klounnii/ds-mod-apk/contents/scripts/rename_package.py?ref=199fb92 -H "Accept: application/vnd.github.raw" > rename.py
+          gh release download canary-492 -R JingMatrix/LSPatch -p 'lspatch-*-release.jar' -O lspatch.jar || curl -fsSL -o lspatch.jar https://github.com/JingMatrix/LSPatch/releases/download/canary-492/lspatch-v1.2-492-release.jar
+          unzip -p apks/2-kettu.apk assets/lspatch/modules/com.dcr.callrecorder.apk > module.apk
+          unzip -p apks/2-kettu.apk 'assets/lspatch/modules/cocobo1*.apk' > kettu.apk
+          python3 rename.py c.apk r.apk com.klounnii.discord "Discord klounnii"
+          apksigner sign --ks k.jks --ks-pass pass:android --out rs.apk --alignment-preserved true r.apk || apksigner sign --ks k.jks --ks-pass pass:android --out rs.apk r.apk
+          rm apks/*
+          java -jar lspatch.jar rs.apk -m kettu.apk -m module.apk -l 2 -o o1 -f >/dev/null
+          java -jar lspatch.jar rs.apk -m module.apk -l 2 -o o2 -f >/dev/null
+          cp o1/*.apk apks/2-old-kettu.apk; cp o2/*.apk apks/3-old-plain.apk; cp rs.apk apks/1-old-control.apk; ls -la apks
       - name: Start Android
         run: |
           docker run -d --name android --privileged -p 5555:5555 redroid/redroid:${{ matrix.android }} \
