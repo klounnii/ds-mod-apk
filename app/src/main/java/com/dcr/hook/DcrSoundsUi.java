@@ -74,7 +74,7 @@ final class DcrSoundsUi {
         f.updaters.add(rebuild);
 
         // общая громкость и весь список
-        ListRow vol = listRow(a, IconView.SPEAKER, PURPLE, "Общая громкость", null, new View(a));
+        ListRow vol = listRow(a, IconView.SPEAKER, PURPLE, "Общая громкость", null, new android.widget.Space(a));
         vol.detail.setText(DcrSounds.master() + "%");
         IosSlider vs = new IosSlider(a, 41);
         vs.tint(PURPLE);

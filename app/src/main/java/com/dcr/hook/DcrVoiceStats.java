@@ -165,12 +165,12 @@ final class DcrVoiceStats {
             double max = 1;
             for (double x : v) max = Math.max(max, x);
             float gap = dp(getContext(), v.length > 40 ? 1 : 3), bw = Math.min((getWidth() - gap * (v.length - 1)) / v.length, dp(getContext(), 34));
-            float x = getWidth() - bw * v.length - gap * (v.length - 1);
+            float step = v.length > 1 ? (getWidth() - bw) / (v.length - 1) : 0, x = v.length > 1 ? 0 : getWidth() - bw;
             for (double y : v) {
                 float h = (float) Math.max(dp(getContext(), 3), y / max * getHeight()), r = Math.min(bw / 2, dp(getContext(), 5));
                 p.setColor(y > 0 ? PURPLE : 0x14FFFFFF);
                 c.drawRoundRect(x, getHeight() - h, x + bw, getHeight(), r, r, p);
-                x += bw + gap;
+                x += step;
             }
         }
     }
