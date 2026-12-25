@@ -130,8 +130,12 @@ final class DcrActivity {
 
     /** Картинка для названия: иконка игры из каталога Discord, иначе логотип сайта из заготовки, иначе null. */
     static void defaultPicture(int type, String name, java.util.function.BiConsumer<String, String> cb) {
-        DcrGames.find(isGame(type) ? name : "", (app, icon) ->
-                cb.accept(app, icon != null ? icon : logo(name)));
+        DcrGames.find(isGame(type) ? name : "", (app, icon) -> {
+            String[] l = icon == null ? logo(name) : null;
+            if (l == null) cb.accept(app, icon);
+            else if (l[2].isEmpty()) cb.accept(app, siteIcon(l[1]));
+            else DcrGames.storeIcon(l[2], l[3], url -> cb.accept(app, url != null ? url : siteIcon(l[1])));
+        });
     }
 
     /** Находит приложение и превращает ссылку в картинку, которую Discord показывает всем. */
@@ -196,20 +200,27 @@ final class DcrActivity {
         if (l != null && note != null) l.accept(note);
     }
 
-    /** Логотипы для заготовок, которых нет в каталоге игр Discord. */
-    private static final String[][] SITES = {
-            {"spotify", "spotify.com"}, {"яндекс музыка", "music.yandex.ru"}, {"vk музыка", "vk.com"},
-            {"soundcloud", "soundcloud.com"}, {"apple music", "music.apple.com"}, {"youtube music", "music.youtube.com"},
-            {"youtube", "youtube.com"}, {"twitch", "twitch.tv"}, {"netflix", "netflix.com"}, {"кинопоиск", "kinopoisk.ru"},
-            {"tiktok", "tiktok.com"}, {"rutube", "rutube.ru"}, {"chatgpt", "chatgpt.com"}, {"telegram", "telegram.org"},
-            {"pinterest", "pinterest.com"}, {"reddit", "reddit.com"}, {"visual studio code", "code.visualstudio.com"},
-            {"photoshop", "adobe.com"}, {"википедия", "wikipedia.org"}, {"brawl stars", "brawlstars.com"},
-            {"clash royale", "clashroyale.com"}, {"standoff 2", "standoff2.com"}, {"black russia", "blackrussia.online"},
-            {"pubg mobile", "pubgmobile.com"}, {"genshin impact", "genshin.hoyoverse.com"}, {"аниме", "crunchyroll.com"}};
+    /** Заготовки без своей иконки в каталоге Discord: {название, сайт, запрос в App Store, страна}. */
+    private static final String[][] LOGOS = {
+            {"minecraft", "minecraft.net", "Minecraft", "us"}, {"roblox", "roblox.com", "Roblox", "us"},
+            {"fortnite", "fortnite.com", "Fortnite", "us"}, {"brawl stars", "brawlstars.com", "Brawl Stars", "us"},
+            {"clash royale", "clashroyale.com", "Clash Royale", "us"}, {"standoff 2", "standoff2.com", "Standoff 2", "us"},
+            {"black russia", "blackrussia.online", "Black Russia", "ru"}, {"pubg mobile", "pubgmobile.com", "PUBG MOBILE", "us"},
+            {"genshin impact", "genshin.hoyoverse.com", "Genshin Impact", "us"},
+            {"spotify", "spotify.com", "Spotify", "us"}, {"яндекс музыка", "music.yandex.ru", "Яндекс Музыка", "ru"},
+            {"vk музыка", "vk.com", "VK Музыка", "ru"}, {"soundcloud", "soundcloud.com", "SoundCloud", "us"},
+            {"apple music", "music.apple.com", "Apple Music", "us"}, {"youtube music", "music.youtube.com", "YouTube Music", "us"},
+            {"youtube", "youtube.com", "YouTube", "us"}, {"twitch", "twitch.tv", "Twitch", "us"},
+            {"netflix", "netflix.com", "Netflix", "us"}, {"кинопоиск", "kinopoisk.ru", "Кинопоиск", "ru"},
+            {"tiktok", "tiktok.com", "TikTok", "us"}, {"rutube", "rutube.ru", "RUTUBE", "ru"},
+            {"аниме", "crunchyroll.com", "Crunchyroll", "us"}, {"chatgpt", "chatgpt.com", "ChatGPT", "us"},
+            {"telegram", "telegram.org", "Telegram", "us"}, {"pinterest", "pinterest.com", "Pinterest", "us"},
+            {"reddit", "reddit.com", "Reddit", "us"}, {"visual studio code", "code.visualstudio.com", "", ""},
+            {"photoshop", "adobe.com", "Adobe Photoshop", "us"}, {"википедия", "wikipedia.org", "Wikipedia", "us"}};
 
-    private static String logo(String name) {
+    private static String[] logo(String name) {
         String n = name.trim().toLowerCase(Locale.ROOT);
-        for (String[] s : SITES) if (s[0].equals(n)) return siteIcon(s[1]);
+        for (String[] s : LOGOS) if (s[0].equals(n)) return s;
         return null;
     }
 

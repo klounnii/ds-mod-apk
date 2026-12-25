@@ -33,7 +33,7 @@ X
   done
   adb logcat -b all -d > "$OUT/$mode.log"
   adb exec-out cat /data/data/$P/files/0recording.ogg > "$OUT/$mode.ogg"
-  R="$(adb shell "find /sdcard /data/data/$P/files /data/data/$P/cache -name 'Replay_*.mp4' 2>/dev/null" | tr -d '\r' | sort | tail -1)"
+  R="$(adb shell "find /sdcard/ /data/media/0 /data/data/$P/files /data/data/$P/cache -name 'Replay_*.mp4' 2>/dev/null" | tr -d '\r' | sort | tail -1)"
   [ $mode = fixed ] && [ -n "$R" ] && { echo "файл отката: $R"; adb exec-out cat "$R" > "$OUT/replay.mp4"; }
   grep "DCRTEST" "$OUT/$mode.log" | cut -c1-400
   echo "--- мод"; grep -E " DCR +:" "$OUT/$mode.log" | cut -c1-240 | head -40

@@ -164,6 +164,47 @@ final class DcrGames {
         return true;
     }
 
+    private static final Map<String, String> store = new HashMap<>();
+
+    /** Иконка приложения 512×512 из App Store (открытый поиск Apple); только для готовых заготовок. */
+    static void storeIcon(String term, String country, Consumer<String> cb) {
+        io.execute(() -> {
+            String url = store.get(term);
+            if (url == null) {
+                try {
+                    HttpURLConnection c = open("https://itunes.apple.com/search?entity=software&limit=3&country=" + country
+                            + "&term=" + java.net.URLEncoder.encode(term, "UTF-8"));
+                    try (InputStream in = c.getInputStream()) {
+                        org.json.JSONArray a = new org.json.JSONObject(text(in)).getJSONArray("results");
+                        for (int i = 0; i < a.length() && url == null; i++) {
+                            String title = a.getJSONObject(i).optString("trackName").toLowerCase(Locale.ROOT).replace("ё", "е");
+                            String art = a.getJSONObject(i).optString("artworkUrl512");
+                            if (title.contains(term.toLowerCase(Locale.ROOT)) && art.startsWith("https://") && art.length() <= 256) url = art;
+                        }
+                    } finally {
+                        c.disconnect();
+                    }
+                    if (url != null) store.put(term, url);
+                } catch (Throwable t) {
+                    DcrLog.i("иконка " + term + ": " + t.getClass().getSimpleName());
+                }
+            }
+            String res = url;
+            DcrSheet.main.post(() -> cb.accept(res));
+        });
+    }
+
+    private static String text(InputStream in) throws java.io.IOException {
+        return new String(bytes(in), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] bytes(InputStream in) throws java.io.IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        for (int n; (n = in.read(buf)) > 0 && o.size() < 8 << 20; ) o.write(buf, 0, n);
+        return o.toByteArray();
+    }
+
     /** Картинка для предпросмотра (до 8 МБ), cb(null) — не картинка. */
     static void picture(String url, Consumer<Bitmap> cb) {
         pics.execute(() -> {
@@ -171,10 +212,7 @@ final class DcrGames {
             try {
                 HttpURLConnection c = open(url);
                 try (InputStream in = c.getInputStream()) {
-                    ByteArrayOutputStream o = new ByteArrayOutputStream();
-                    byte[] buf = new byte[16384];
-                    for (int n; (n = in.read(buf)) > 0 && o.size() < 8 << 20; ) o.write(buf, 0, n);
-                    byte[] d = o.toByteArray();
+                    byte[] d = bytes(in);
                     BitmapFactory.Options op = new BitmapFactory.Options();
                     op.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(d, 0, d.length, op);

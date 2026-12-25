@@ -60,7 +60,7 @@ final class DcrSelfTest {
                 out("audio FAIL " + Log.getStackTraceString(t));
             }
             try {
-                pictures();
+                if (!flag("nojava")) pictures();
             } catch (Throwable t) {
                 out("pictures FAIL " + Log.getStackTraceString(t));
             }
