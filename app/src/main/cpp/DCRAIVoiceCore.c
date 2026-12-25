@@ -731,4 +731,5 @@ void dcr_aiv_engine_from_nvc(DCRAIVEngine *e, DCRNvc *nvc) {
     /* 120 ms DiT chunks fed by 160 ms content steps: output comes as 1920/1920/3840 samples per
        2560 in, and the longest wait between bursts is 5600 input samples (measured). */
     e->lag_samples = 5600;
+    dcr_nvc_set_adaptive(nvc, 1);
 }

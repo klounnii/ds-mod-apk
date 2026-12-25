@@ -24,7 +24,7 @@ X
   fi
   adb shell am start -W -n $P/com.discord.main.MainDefault | tail -4
   shot=0
-  for i in $(seq 80); do
+  for i in $(seq 140); do
     sleep 2
     l="$(adb logcat -d -s DCRTEST:I)"
     [ $i = 5 ] && echo "экран: $(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')"
@@ -56,6 +56,7 @@ python3 "$(dirname "$0")/clicks.py" "$OUT/replay.mp4" || fail=1
 need "processing sound: .*mode=2 objects=[1-9]" "шумоподавление Discord на паузе, пока играет звук"
 need "processing after: .*mode=0" "и возвращается после"
 need "picture OK .*Minecraft" "иконка игры находится сама"
+need "ai OK" "ИИ голос скачался, загрузился и озвучивает"
 need "rest ready=true status=40[0-9]" "запрос картинки доходит до Discord (без входа — отказ)"
 echo "контроль: $(grep DCRTEST "$OUT/control.log" | grep -oE "layer=.*|mic (OK|FAIL)|replay (OK|FAIL).*" | tr '\n' ';')"
 exit $fail

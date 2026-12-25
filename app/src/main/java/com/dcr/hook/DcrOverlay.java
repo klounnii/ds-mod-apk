@@ -330,7 +330,7 @@ public final class DcrOverlay {
 
     static void refreshPills() {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
-        boolean rec = eng.isRecording(), mod = DcrAudioHook.getVoiceFxPreset() != DcrVoiceFx.PRESET_OFF;
+        boolean rec = eng.isRecording(), mod = DcrAudioHook.getVoiceFxPreset() != DcrVoiceFx.PRESET_OFF || DcrAiVoice.isOn();
         String time = rec ? DcrSheet.mmss(eng.elapsedSeconds()) : "";
         for (LogoButton p : pills.values()) if (p != null) p.setState(rec, mod, time);
         DcrSoundDot.sync();

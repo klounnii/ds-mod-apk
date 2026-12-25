@@ -69,8 +69,48 @@ final class DcrSelfTest {
             } catch (Throwable t) {
                 out("crop FAIL " + Log.getStackTraceString(t));
             }
+            try {
+                if (!flag("nojava")) ai();
+            } catch (Throwable t) {
+                out("ai FAIL " + Log.getStackTraceString(t));
+            }
             out("DONE");
         }, "dcr-selftest").start();
+    }
+
+    /** ИИ голос целиком: скачать модель, проверить, загрузить библиотеку и прогнать через неё звук как с микрофона. */
+    private static void ai() throws Exception {
+        new Handler(Looper.getMainLooper()).post(() -> DcrAiVoice.select(0));
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        while (!DcrAiVoice.loaded() && android.os.SystemClock.elapsedRealtime() - t0 < 100_000) {
+            Thread.sleep(500);
+            if (DcrAiVoice.state() == DcrAiVoice.FAILED || DcrAiVoice.error() != null) break;
+        }
+        out("ai loaded=" + DcrAiVoice.loaded() + " state=" + DcrAiVoice.state() + " got=" + DcrAiVoice.received()
+                + " error=" + DcrAiVoice.error() + " ms=" + (android.os.SystemClock.elapsedRealtime() - t0));
+        if (!DcrAiVoice.loaded()) { out("ai FAIL"); return; }
+        final int rate = 48000, n = 480;
+        float[] pcm = new float[n], mono = new float[n];
+        double in = 0, outE = 0, ph = 0;
+        long next = android.os.SystemClock.elapsedRealtime();
+        for (int k = 0; k < 700; k++) {                     // 7 секунд «голоса»: гудок 120 Гц с обертонами, слоги 4 раза в секунду
+            for (int i = 0; i < n; i++) {
+                double t = (k * n + i) / (double) rate, v = 0;
+                ph += 2 * Math.PI * (120 + 15 * Math.sin(2 * Math.PI * 0.7 * t)) / rate;
+                for (int h = 1; h < 25; h++) v += Math.sin(ph * h) / h;
+                pcm[i] = (float) (0.12 * v * Math.max(0, Math.sin(2 * Math.PI * 4 * t)));
+                in += pcm[i] * pcm[i];
+            }
+            DcrAiVoice.process(pcm, n, 1, rate, mono);
+            for (float v : pcm) outE += v * v;
+            next += 10;
+            long w = next - android.os.SystemClock.elapsedRealtime();
+            if (w > 0) Thread.sleep(w);
+        }
+        double[] s = DcrAiVoice.stats();
+        out("ai rms in=" + Math.sqrt(in / 700 / n) + " out=" + Math.sqrt(outE / 700 / n) + " stats=" + java.util.Arrays.toString(s));
+        out(s != null && s[1] > 0 && s[5] > 1 && outE > 0.001 * in ? "ai OK" : "ai FAIL");
+        new Handler(Looper.getMainLooper()).post(DcrAiVoice::turnOff);
     }
 
     private static Object call(Object target, String name, Object... args) throws Exception {

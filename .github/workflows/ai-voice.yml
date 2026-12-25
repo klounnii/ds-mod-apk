@@ -22,7 +22,7 @@ env:
 jobs:
   bench:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -50,9 +50,13 @@ jobs:
           clang $F -DNVC_PORTABLE tools/ai/bench.c $C/DCRNeuralVC.c $C/DCRAIVoiceData.c -lm -o bench-plain
           lscpu | grep -i "model name"
           mkdir -p out plain
-          taskset -c 1 ./bench ~/ai/model.gguf 0-dmitri.wav out/ai-dmitri-
-          taskset -c 2 ./bench ~/ai/model.gguf 0-ruslan.wav out/ai-ruslan- G01 G02 G03
-          echo "portable:"; taskset -c 1 ./bench-plain ~/ai/model.gguf 0-dmitri.wav plain/ai-dmitri- G01
+          echo "one voice alone:"; taskset -c 1 ./bench ~/ai/model.gguf 0-dmitri.wav out/ai-dmitri- G01
+          M=~/ai/model.gguf   # остальное — по ядрам параллельно, скорость здесь уже не показательна
+          taskset -c 0 ./bench $M 0-dmitri.wav out/ai-dmitri- G04 G00 G06 G13 G19 G05 G17 & p1=$!
+          taskset -c 1 ./bench $M 0-dmitri.wav out/ai-dmitri- G12 G07 G21 G15 N01 N00 N02 N05 & p2=$!
+          taskset -c 2 ./bench $M 0-dmitri.wav out/ai-dmitri- N06 N04 N16 N10 N21 N23 N22 & p3=$!
+          taskset -c 3 sh -c "./bench $M 0-ruslan.wav out/ai-ruslan- G17 G07 G15; ./bench-plain $M 0-dmitri.wav plain/ai-dmitri- G01" & p4=$!
+          for p in $p1 $p2 $p3 $p4; do wait $p; done
           ~/venv/bin/python - <<'PY'
           import wave, numpy as np
           a, b = (np.frombuffer(wave.open(f).readframes(10**9), np.int16).astype(float) for f in ('out/ai-dmitri-G01.wav', 'plain/ai-dmitri-G01.wav'))
@@ -64,7 +68,12 @@ jobs:
           java -cp cls Fx 48-dmitri.wav out/fx-dmitri- && java -cp cls Fx 48-ruslan.wav out/fx-ruslan-
       - name: Score
         env: { HF_HOME: /home/runner/ai/hf }
-        run: ~/venv/bin/python tools/ai/score.py tools/ai/text.txt 0-dmitri.wav 0-ruslan.wav 0-irina.wav out/*.wav
+        run: |
+          ~/venv/bin/pip -q install torch transformers --extra-index-url https://download.pytorch.org/whl/cpu
+          mkdir -p sweep
+          java -cp cls Fx 48-dmitri.wav sweep/dmitri- sweep & java -cp cls Fx 48-ruslan.wav sweep/ruslan- sweep & wait
+          ~/venv/bin/python tools/ai/gender.py 0-*.wav out/ai-*G*.wav out/fx-*-{08,16,18,19,10}.wav sweep/*.wav
+          ~/venv/bin/python tools/ai/score.py tools/ai/text.txt 0-dmitri.wav 0-ruslan.wav 0-irina.wav out/*.wav
       - name: Publish
         if: success() || failure()
         env: { GH_TOKEN: '${{ github.token }}' }

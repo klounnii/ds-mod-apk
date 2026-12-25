@@ -537,7 +537,7 @@ final class DcrUi {
                 EYE = 39, TRAY = 40, BUBBLE = 41, PULSE = 42, DESKTOP = 43, EYE_SLASH = 44, SWAP = 45, REPEAT = 46,
                 MIC_OFF = 47, DEAF = 48, LIVE = 49, GLOBE = 50, MOBILE = 51, GATE = 52,
                 TV = 53, CHART = 54, PENCIL = 55, LIST = 56, SLIDERS = 57, PEOPLE = 58, PHOTO = 59, BELL = 60,
-                DOT = 61, CUT = 62, USERS_CARD = 63, SEARCH = 64;
+                DOT = 61, CUT = 62, USERS_CARD = 63, SEARCH = 64, BRAIN = 65;
 
         private final Glyph glyph;
 
@@ -561,7 +561,7 @@ final class DcrUi {
 
     /** Сам рисунок значка — отдельно от View, чтобы рисовать и в кадр записи. */
     static final class Glyph {
-        private static final int LOGO = IconView.LOGO, TARGET = IconView.TARGET, WAVE = IconView.WAVE, NOTE = IconView.NOTE, MORE = IconView.MORE, RECORD = IconView.RECORD, WINDOW = IconView.WINDOW, HISTORY = IconView.HISTORY, FOLDER = IconView.FOLDER, CLOSE = IconView.CLOSE, CHEVRON = IconView.CHEVRON, DOWNLOAD = IconView.DOWNLOAD, PLAY = IconView.PLAY, STOP = IconView.STOP, PLUS = IconView.PLUS, MIC = IconView.MIC, TRASH = IconView.TRASH, SHARE = IconView.SHARE, VIDEO = IconView.VIDEO, CHECK = IconView.CHECK, LOGS = IconView.LOGS, BACK = IconView.BACK, STAR = IconView.STAR, PERSON = IconView.PERSON, FLAME = IconView.FLAME, HARE = IconView.HARE, CPU = IconView.CPU, ANTENNA = IconView.ANTENNA, WAVEPATH = IconView.WAVEPATH, SPEAKER = IconView.SPEAKER, SPARKLES = IconView.SPARKLES, FACE = IconView.FACE, MOON = IconView.MOON, PHONE = IconView.PHONE, DROP = IconView.DROP, COLUMNS = IconView.COLUMNS, MASKS = IconView.MASKS, GAMEPAD = IconView.GAMEPAD, EYE = IconView.EYE, TRAY = IconView.TRAY, BUBBLE = IconView.BUBBLE, PULSE = IconView.PULSE, DESKTOP = IconView.DESKTOP, EYE_SLASH = IconView.EYE_SLASH, SWAP = IconView.SWAP, REPEAT = IconView.REPEAT, MIC_OFF = IconView.MIC_OFF, DEAF = IconView.DEAF, LIVE = IconView.LIVE, GLOBE = IconView.GLOBE, MOBILE = IconView.MOBILE, GATE = IconView.GATE, TV = IconView.TV, CHART = IconView.CHART, PENCIL = IconView.PENCIL, LIST = IconView.LIST, SLIDERS = IconView.SLIDERS, PEOPLE = IconView.PEOPLE, PHOTO = IconView.PHOTO, BELL = IconView.BELL, DOT = IconView.DOT, CUT = IconView.CUT, USERS_CARD = IconView.USERS_CARD, SEARCH = IconView.SEARCH;
+        private static final int LOGO = IconView.LOGO, TARGET = IconView.TARGET, WAVE = IconView.WAVE, NOTE = IconView.NOTE, MORE = IconView.MORE, RECORD = IconView.RECORD, WINDOW = IconView.WINDOW, HISTORY = IconView.HISTORY, FOLDER = IconView.FOLDER, CLOSE = IconView.CLOSE, CHEVRON = IconView.CHEVRON, DOWNLOAD = IconView.DOWNLOAD, PLAY = IconView.PLAY, STOP = IconView.STOP, PLUS = IconView.PLUS, MIC = IconView.MIC, TRASH = IconView.TRASH, SHARE = IconView.SHARE, VIDEO = IconView.VIDEO, CHECK = IconView.CHECK, LOGS = IconView.LOGS, BACK = IconView.BACK, STAR = IconView.STAR, PERSON = IconView.PERSON, FLAME = IconView.FLAME, HARE = IconView.HARE, CPU = IconView.CPU, ANTENNA = IconView.ANTENNA, WAVEPATH = IconView.WAVEPATH, SPEAKER = IconView.SPEAKER, SPARKLES = IconView.SPARKLES, FACE = IconView.FACE, MOON = IconView.MOON, PHONE = IconView.PHONE, DROP = IconView.DROP, COLUMNS = IconView.COLUMNS, MASKS = IconView.MASKS, GAMEPAD = IconView.GAMEPAD, EYE = IconView.EYE, TRAY = IconView.TRAY, BUBBLE = IconView.BUBBLE, PULSE = IconView.PULSE, DESKTOP = IconView.DESKTOP, EYE_SLASH = IconView.EYE_SLASH, SWAP = IconView.SWAP, REPEAT = IconView.REPEAT, MIC_OFF = IconView.MIC_OFF, DEAF = IconView.DEAF, LIVE = IconView.LIVE, GLOBE = IconView.GLOBE, MOBILE = IconView.MOBILE, GATE = IconView.GATE, TV = IconView.TV, CHART = IconView.CHART, PENCIL = IconView.PENCIL, LIST = IconView.LIST, SLIDERS = IconView.SLIDERS, PEOPLE = IconView.PEOPLE, PHOTO = IconView.PHOTO, BELL = IconView.BELL, DOT = IconView.DOT, CUT = IconView.CUT, USERS_CARD = IconView.USERS_CARD, SEARCH = IconView.SEARCH, BRAIN = IconView.BRAIN;
 
         private final int icon;
         int color;
@@ -912,6 +912,24 @@ final class DcrUi {
                     drawSpark(cv, s * 0.42f, s * 0.54f, s * 0.36f);
                     drawSpark(cv, s * 0.78f, s * 0.22f, s * 0.18f);
                     drawSpark(cv, s * 0.8f, s * 0.8f, s * 0.13f);
+                    break;
+                }
+                case BRAIN: {                       // два полушария и бороздки
+                    stroke.setStrokeWidth(s * 0.08f);
+                    for (int side = -1; side <= 1; side += 2) {
+                        path.moveTo(s * 0.5f, s * 0.14f);
+                        path.cubicTo(s * (0.5f + side * 0.1f), s * 0.02f, s * (0.5f + side * 0.3f), s * 0.08f, s * (0.5f + side * 0.29f), s * 0.24f);
+                        path.cubicTo(s * (0.5f + side * 0.46f), s * 0.28f, s * (0.5f + side * 0.49f), s * 0.48f, s * (0.5f + side * 0.39f), s * 0.56f);
+                        path.cubicTo(s * (0.5f + side * 0.46f), s * 0.74f, s * (0.5f + side * 0.32f), s * 0.86f, s * (0.5f + side * 0.22f), s * 0.83f);
+                        path.cubicTo(s * (0.5f + side * 0.16f), s * 0.96f, s * (0.5f + side * 0.04f), s * 0.95f, s * 0.5f, s * 0.86f);
+                    }
+                    path.moveTo(s * 0.5f, s * 0.14f);
+                    path.lineTo(s * 0.5f, s * 0.86f);
+                    path.moveTo(s * 0.5f, s * 0.42f);
+                    path.quadTo(s * 0.36f, s * 0.44f, s * 0.33f, s * 0.32f);
+                    path.moveTo(s * 0.5f, s * 0.6f);
+                    path.quadTo(s * 0.64f, s * 0.6f, s * 0.67f, s * 0.48f);
+                    cv.drawPath(path, stroke);
                     break;
                 }
                 case FACE: {

@@ -218,6 +218,12 @@ public class ShotTest {
         idle(500);
     }
 
+    private static Field field(String cl, String name) throws Exception {
+        Field f = Class.forName(cl).getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
     @Test
     public void shots() throws Exception {
         Activity a = Robolectric.buildActivity(Activity.class).setup().get();
@@ -343,6 +349,25 @@ public class ShotTest {
         View card = (View) call("com.dcr.hook.DcrSoundDot", "buildCard", new Class<?>[]{Activity.class}, a);
         shot(card, "15_sound_dot_card", (int) (264 * a.getResources().getDisplayMetrics().density), 0xFF313338, 24);
         shootLatest("16_female_tuning", "com.dcr.hook.DcrTabs", "showTuning", a);
+
+        // ИИ голоса: не скачано → скачивается → включён голос
+        String ai = "com.dcr.hook.DcrAiVoice";
+        shootLatest("20_ai_missing", "com.dcr.hook.DcrAiUi", "show", a);
+        field(ai, "state").setInt(null, 1);
+        field(ai, "got").setLong(null, 47L << 20);
+        field(ai, "pending").setInt(null, 7);
+        shootLatest("21_ai_downloading", "com.dcr.hook.DcrAiUi", "show", a);
+        field(ai, "state").setInt(null, 3);
+        field(ai, "pending").setInt(null, -1);
+        field(ai, "voice").setInt(null, 7);
+        field(ai, "on").setBoolean(null, true);
+        shootLatest("22_ai_on", "com.dcr.hook.DcrAiUi", "show", a);
+        d = openSheet(a, 1);
+        shootSheet(d, "2_voice_ai");
+        d.dismiss();
+        idle(500);
+        field(ai, "on").setBoolean(null, false);
+        field(ai, "state").setInt(null, 0);
 
         // статистика
         Object room = call("com.dcr.hook.DcrGateway", "voiceRoom", new Class<?>[0]);

@@ -68,6 +68,8 @@ size_t dcr_nvc_pending(const DCRNvc *nvc);
 // the next chunk; call between process calls from the same thread.
 void dcr_nvc_set_steps(DCRNvc *nvc, int steps);
 int dcr_nvc_get_steps(const DCRNvc *nvc);
+// Lowers the step count by itself when 1.5 s of speech took over 80% of real time.
+void dcr_nvc_set_adaptive(DCRNvc *nvc, int on);
 
 // Input samples consumed per network pass (one content-encoder call).
 int dcr_nvc_hop_samples(const DCRNvc *nvc);

@@ -460,6 +460,11 @@ public final class DcrAudioHook {
         float[] pcm = s.pcm(n);
         if (!readPcm(data, offset, n, enc, pcm)) return;
 
+        boolean ai = DcrAiVoice.isOn();
+        if (ai) {
+            if (s.voice.length < frames) s.voice = new float[frames];
+            DcrAiVoice.process(pcm, frames, ch, rate, s.voice);
+        }
         int preset = requestedPreset;
         boolean spActive = clip != null;
         if (preset != DcrVoiceFx.PRESET_OFF || spActive || voiceFx.settling()) {
@@ -475,6 +480,7 @@ public final class DcrAudioHook {
             }
             voiceFx.processInterleaved(pcm, frames, ch, true, sp, got, spReplaceMic, 0.85f);
             writePcm(pcm, n, data, offset, enc);
+            ai = false;             // уже записано
             if (clean) {            // в войсе звук слышно, в запись и откат идёт только голос
                 lastMicNs = System.nanoTime();
                 micLevel = rms(s.voice, frames);
@@ -483,6 +489,7 @@ public final class DcrAudioHook {
             }
         }
 
+        if (ai) writePcm(pcm, n, data, offset, enc);
         lastMicNs = System.nanoTime();
         micLevel = rms(pcm, n);
         pushToRing(pcm, frames, rate, ch, s, micRing, micFrames, false);

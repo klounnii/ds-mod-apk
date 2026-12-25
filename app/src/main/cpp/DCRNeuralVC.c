@@ -112,6 +112,9 @@ struct DCRNvc {
     float mod[NSCHED][D_NB][6 * D_D];
     float modf[NSCHED][2 * D_D];
     int nsteps;
+    int adaptive;          // drop to fewer flow steps when the phone cannot keep up
+    double win_ms;         // compute time and mel frames since the last check
+    int win_frames;
 
     // vocoder
     float *vemb_w;  // [320][80*7]
@@ -996,6 +999,8 @@ void dcr_nvc_set_steps(DCRNvc *v, int steps) {
 
 int dcr_nvc_get_steps(const DCRNvc *v) { return v ? v->nsteps : 0; }
 
+void dcr_nvc_set_adaptive(DCRNvc *v, int on) { if (v) v->adaptive = on; }
+
 void dcr_nvc_set_debug(DCRNvc *v, DCRNvcDebugFn fn, void *ctx) {
     if (!v) return;
     v->dbg = fn;
@@ -1498,7 +1503,19 @@ static void run_dit_and_vocoder(DCRNvc *v) {
     }
 }
 
+static void on_frame_net(DCRNvc *v, const float *fb);
+
 static void on_frame(DCRNvc *v, const float *fb) {
+    const double t0 = now_ms();
+    on_frame_net(v, fb);
+    v->win_ms += now_ms() - t0;
+    if (++v->win_frames < 150) return;  // 1.5 s of speech
+    if (v->adaptive && v->win_ms > 0.8 * 10.0 * v->win_frames && v->nsteps > 1) v->nsteps--;
+    v->win_ms = 0;
+    v->win_frames = 0;
+}
+
+static void on_frame_net(DCRNvc *v, const float *fb) {
     memcpy(v->fbq[v->fbn++], fb, sizeof(float) * MEL);
     if (v->fbn < v->bn_win) return;
     float enc[16][A_D];

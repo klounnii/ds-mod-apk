@@ -31,14 +31,16 @@ def cer(a, b):
         for j, cb in enumerate(b, 1): p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (ca != cb))
     return d[-1] / max(1, len(a))
 
-text = open(sys.argv[1], encoding='utf-8').read()
-try:
-    from faster_whisper import WhisperModel
-    asr = WhisperModel('small', device='cpu', compute_type='int8', cpu_threads=4)
-except Exception as e:
-    print('asr:', e); asr = None
-for fn in sys.argv[2:]:
-    x, sr = load(fn); p = pitch(x, sr); c = ''
-    if asr:
-        got = ' '.join(s.text for s in asr.transcribe(fn, language='ru', beam_size=3)[0]); c = f'errors {cer(text, got) * 100:.1f}%'
-    print(f'{fn.split("/")[-1]:28s} pitch {np.median(p):5.0f} Hz ({np.percentile(p, 10):.0f}-{np.percentile(p, 90):.0f})  centroid {centroid(x, sr):5.0f} Hz  {c}', flush=True)
+if __name__ == '__main__':
+    text = open(sys.argv[1], encoding='utf-8').read()
+    try:
+        from faster_whisper import WhisperModel
+        asr = WhisperModel('small', device='cpu', compute_type='int8', cpu_threads=4)
+    except Exception as e:
+        print('asr:', e); asr = None
+    for fn in sys.argv[2:]:
+        x, sr = load(fn); p = pitch(x, sr); c = ''
+        if asr:
+            y = x if sr == 16000 else np.interp(np.arange(0, len(x), sr / 16000), np.arange(len(x)), np.convolve(x, np.sinc(np.arange(-24, 25) / 3) * np.hanning(49) / 3, 'same')).astype(np.float32)
+            got = ' '.join(s.text for s in asr.transcribe(y, language='ru', beam_size=3)[0]); c = f'errors {cer(text, got) * 100:.1f}%'
+        print(f'{fn.split("/")[-1]:28s} pitch {np.median(p):5.0f} Hz ({np.percentile(p, 10):.0f}-{np.percentile(p, 90):.0f})  centroid {centroid(x, sr):5.0f} Hz  {c}', flush=True)

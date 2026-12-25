@@ -26,6 +26,7 @@ public class DcrEntry implements IXposedHookLoadPackage, IXposedHookZygoteInit {
      */
     @Override
     public void initZygote(StartupParam startupParam) {
+        if (startupParam != null) DcrAiVoice.setModulePath(startupParam.modulePath);
         if (Build.VERSION.SDK_INT < 30 || Build.VERSION.SDK_INT > 32) return;
         if (startupParam != null && startupParam.startsSystemServer) return;
         try {

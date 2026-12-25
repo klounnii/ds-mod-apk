@@ -33,6 +33,7 @@ final class DcrPrefs {
         app = ctx.getApplicationContext();
         if (sp == null) sp = ctx.getApplicationContext().getSharedPreferences("dcr_prefs", Context.MODE_PRIVATE);
         DcrAudioHook.setVoiceFxPreset(getInt("fx_preset", 0));
+        DcrAiVoice.restore();
         DcrAudioHook.setSoundpadReplaceMic(getBool("sp_replace", false));
         DcrAudioHook.setSoundpadLocalMonitor(getBool("sp_monitor", true));
         DcrAudioHook.setSoundpadInRecording(getBool("sp_in_record", true));
@@ -58,6 +59,8 @@ final class DcrPrefs {
 
     static boolean bool(String k, boolean def) { return getBool(k, def); }
     static void putBool(String k, boolean v) { put(k, v); }
+    /** Сразу на диск: пригодится, если следующая строка уронит процесс. */
+    static void commitBool(String k, boolean v) { if (sp != null) sp.edit().putBoolean(k, v).commit(); }
     static String string(String k, String def) { return sp == null ? def : sp.getString(k, def); }
     static void putString(String k, String v) { if (sp != null) sp.edit().putString(k, v).apply(); }
     static long longVal(String k, long def) { return sp == null ? def : sp.getLong(k, def); }

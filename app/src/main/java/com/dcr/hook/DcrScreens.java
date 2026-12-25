@@ -624,7 +624,8 @@ final class DcrScreens {
                     DcrAudioHook.isMicActive() ? "идёт" : "нет", st.lastMicSampleRate, st.lastMicChannels,
                     DcrAudioHook.isCallActive() ? "да · " + DcrSheet.mmss(eng.callSeconds()) : "нет",
                     eng.isReplayRecording() ? "пишется" : "ждёт", DcrSheet.mmss(eng.replayAvailableSec()),
-                    DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset()),
+                    DcrAiVoice.isOn() ? "ИИ «" + DcrAiVoice.currentName() + "»" + (DcrAiVoice.loaded() ? "" : " (не загружен)")
+                            : DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset()),
                     eng.noiseGateOn ? "вкл" : "выкл",
                     DcrAudioHook.isSoundpadPlaying() ? "играет " + DcrAudioHook.soundpadName() : "тихо"));
         });

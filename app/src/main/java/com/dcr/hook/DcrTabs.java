@@ -55,6 +55,9 @@ final class DcrTabs {
             0xFFF47FB0, 0xFF8E7F6A, 0xFFD9467A, 0xFF22B8CF,
             0xFF4C6EF5, 0xFFC2410C, 0xFF94A3B8};
 
+    /** Плитка-папка «ИИ голоса» в сетке войсмодов. */
+    private static final int AI = 100;
+
     static int alpha(int color, float a) {
         return (Math.round(a * 255) << 24) | (color & 0x00FFFFFF);
     }
@@ -640,8 +643,13 @@ final class DcrTabs {
         List<IconView> icons = new ArrayList<>();
         List<TextView> labels = new ArrayList<>();
         LinearLayout row = null;
-        for (int k = 0; k < DcrVoiceFx.ORDER.length; k++) {
-            int p = DcrVoiceFx.ORDER[k];
+        // «ИИ голоса» — сразу после «Обычный», как на айфоне: 24 плитки, шесть полных рядов
+        final int[] order = new int[DcrVoiceFx.ORDER.length + 1];
+        order[0] = DcrVoiceFx.ORDER[0];
+        order[1] = AI;
+        System.arraycopy(DcrVoiceFx.ORDER, 1, order, 2, DcrVoiceFx.ORDER.length - 1);
+        for (int k = 0; k < order.length; k++) {
+            int p = order[k];
             if (k % 4 == 0) {
                 row = hbox(a);
                 row.setGravity(Gravity.TOP);
@@ -651,16 +659,21 @@ final class DcrTabs {
             t.setGravity(Gravity.CENTER_HORIZONTAL);
             t.setPadding(dp(a, 2), dp(a, 8), dp(a, 2), dp(a, 7));
             FrameLayout circle = new FrameLayout(a);
-            IconView iv = new IconView(a, FX_ICON[p], Color.WHITE);
+            IconView iv = new IconView(a, p == AI ? IconView.BRAIN : FX_ICON[p], Color.WHITE);
             circle.addView(iv, new FrameLayout.LayoutParams(dp(a, 19), dp(a, 19), Gravity.CENTER));
             t.addView(circle, lp(dp(a, 42), dp(a, 42)));
-            TextView l = text(a, DcrVoiceFx.presetNameRu(p), 11, FAINT, true);
+            TextView l = text(a, p == AI ? "ИИ голоса" : DcrVoiceFx.presetNameRu(p), 11, FAINT, true);
             l.setSingleLine(true);
             l.setEllipsize(TextUtils.TruncateAt.END);
             l.setGravity(Gravity.CENTER);
             t.addView(l, lpMargins(-1, -2, 0, dp(a, 5), 0, 0));
             final int preset = p;
             onTap(t, v -> {
+                if (preset == AI) {
+                    DcrAiUi.show(a);
+                    return;
+                }
+                DcrAiVoice.turnOff();
                 int now = DcrAudioHook.getVoiceFxPreset();
                 int next = now == preset ? DcrVoiceFx.PRESET_OFF : preset;
                 DcrAudioHook.setVoiceFxPreset(next);
@@ -676,19 +689,19 @@ final class DcrTabs {
             icons.add(iv);
             labels.add(l);
         }
-        for (int k = DcrVoiceFx.ORDER.length; k % 4 != 0; k++) row.addView(new View(a), weight(1));
+        for (int k = order.length; k % 4 != 0; k++) row.addView(new View(a), weight(1));
         body.addView(grid);
         final int[] shown = {-1};
         f.updaters.add(() -> {
-            int cur = DcrAudioHook.getVoiceFxPreset();
-            if (cur == shown[0]) return;
+            int cur = DcrAiVoice.isOn() ? AI : DcrAudioHook.getVoiceFxPreset(), key = cur == AI ? AI + DcrAiVoice.voice() : cur;
+            if (key == shown[0]) return;
             boolean animate = shown[0] >= 0;
-            shown[0] = cur;
-            title.setText(cur == 0 ? "Войсмод" : "Войсмод · " + DcrVoiceFx.presetNameRu(cur));
+            shown[0] = key;
+            title.setText(cur == 0 ? "Войсмод" : "Войсмод · " + (cur == AI ? "ИИ: " + DcrAiVoice.currentName() : DcrVoiceFx.presetNameRu(cur)));
             for (int i = 0; i < tiles.size(); i++) {
-                int p = DcrVoiceFx.ORDER[i];
+                int p = order[i];
                 boolean on = p == cur;
-                int c = FX_COLOR[p];
+                int c = p == AI ? DcrAiUi.VIOLET : FX_COLOR[p];
                 tiles.get(i).setBackground(on ? roundStroke(alpha(c, 0.16f), dp(a, 16), dp(a, 1), alpha(c, 0.5f)) : null);
                 circles.get(i).setBackground(round(alpha(c, on ? 0.45f : p == 0 ? 0.35f : 0.13f), dp(a, 21)));
                 icons.get(i).setColor(on || p == 0 ? Color.WHITE : c);
@@ -703,6 +716,7 @@ final class DcrTabs {
             }
         });
         body.addView(hint(a, "Тап — включить, «Обычный» — свой голос. Слышат все в войсе, сам себя ты не слышишь. "
+                + "Самый настоящий женский голос — в папке «ИИ голоса». "
                 + "Живые голоса пару секунд подстраиваются под твой — говори обычным тоном."));
         ListRow tune = listRow(a, IconView.SLIDERS, PINK, "Подогнать женский голос", "Высота и тембр под твой голос", null);
         tappable(tune.root, v -> showTuning(a));
