@@ -1,0 +1,181 @@
+package com.dcr.hook;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.View;
+
+import com.dcr.core.DcrVoiceFx;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Проверка для тестового стенда (tools/emu). На телефоне не запускается: нужен
+ * `adb shell setprop debug.dcr.selftest 1` до старта Discord.
+ * Гоняет настоящий голосовой движок Discord без аккаунта и пишет результат в logcat с тегом DCRTEST.
+ */
+final class DcrSelfTest {
+    private DcrSelfTest() {}
+
+    static boolean flag(String name) {
+        try {
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                    .invoke(null, "debug.dcr." + name);
+            return "1".equals(v);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void out(String s) { Log.i("DCRTEST", s); }
+
+    static void start(Application app) {
+        if (!flag("selftest")) return;
+        new Thread(() -> {
+            try {
+                Thread.sleep(12000);
+                audio(app);
+            } catch (Throwable t) {
+                out("audio FAIL " + Log.getStackTraceString(t));
+            }
+            try {
+                crop(app);
+            } catch (Throwable t) {
+                out("crop FAIL " + Log.getStackTraceString(t));
+            }
+            out("DONE");
+        }, "dcr-selftest").start();
+    }
+
+    private static Object call(Object target, String name, Object... args) throws Exception {
+        for (Method m : target.getClass().getMethods()) {
+            if (m.getName().equals(name) && m.getParameterTypes().length == args.length) return m.invoke(target, args);
+        }
+        throw new NoSuchMethodException(name);
+    }
+
+    private static Object callback(Object target, String method, int arg, CountDownLatch done) {
+        for (Method m : target.getClass().getMethods()) {
+            if (!m.getName().equals(method)) continue;
+            Class<?> cb = m.getParameterTypes()[arg];
+            return Proxy.newProxyInstance(cb.getClassLoader(), new Class<?>[]{cb}, (self, mm, a) -> {
+                if (mm.getDeclaringClass() == Object.class) return mm.getName().equals("hashCode") ? (Object) 1 : mm.getName().equals("equals") ? (Object) (self == a[0]) : "cb";
+                out(mm.getName() + " " + java.util.Arrays.toString(a));
+                done.countDown();
+                return null;
+            });
+        }
+        return null;
+    }
+
+    private static void audio(Application app) throws Exception {
+        ClassLoader cl = app.getClassLoader();
+        out("low_latency feature=" + app.getPackageManager().hasSystemFeature("android.hardware.audio.low_latency"));
+        Object eng = DcrEngine.engine;
+        out("engine created by Discord: " + (eng != null));
+        if (eng == null) {
+            Class<?> ec = Class.forName("com.discord.native.engine.NativeEngine", true, cl);
+            eng = ec.getConstructor(android.content.Context.class, int.class).newInstance(app, 2);
+        }
+        Thread.sleep(1500);
+        out("layer=" + DcrEngine.audioLayer());
+
+        // собеседники: голосовой трек, как у WebRTC
+        final int rate = 48000;
+        final AudioTrack tr = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(rate / 5 * 2).build();
+        final boolean[] run = {true};
+        Thread tone = new Thread(() -> {
+            short[] b = new short[480];
+            long n = 0;
+            tr.play();
+            while (run[0]) {
+                for (int i = 0; i < b.length; i++, n++) b[i] = (short) (8000 * Math.sin(2 * Math.PI * 440 * n / rate));
+                if (tr.write(b, 0, b.length) < 0) break;
+            }
+            tr.release();
+        });
+        tone.start();
+
+        DcrAudioHook.resetSessionCounters();
+        DcrAudioHook.setVoiceFxPreset(1);
+        CountDownLatch started = new CountDownLatch(1), stopped = new CountDownLatch(1);
+        call(eng, "setAudioInputEnabled", true);
+        call(eng, "startLocalAudioRecording", "{\"echoCancellation\":false,\"noiseCancellation\":false}",
+                callback(eng, "startLocalAudioRecording", 1, started));
+        started.await(5, TimeUnit.SECONDS);
+        Thread.sleep(9000);
+        DcrAudioHook.Stats st = DcrAudioHook.getStats();
+        out("mic frames=" + st.micFramesCaptured + " rate=" + st.lastMicSampleRate + " remote frames=" + st.remoteFramesCaptured
+                + " call=" + DcrAudioHook.isCallActive() + " mic=" + DcrAudioHook.isMicActive()
+                + " fx=" + DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset()));
+        out(st.micFramesCaptured > 48000 ? "mic OK" : "mic FAIL");
+
+        DcrRecorderEngine re = DcrRecorderEngine.get();
+        out("replay recording=" + re.isReplayRecording() + " available=" + re.replayAvailableSec());
+        CountDownLatch saved = new CountDownLatch(1);
+        re.saveReplay((item, err) -> {
+            out(err == null && item != null ? "replay OK " + item.name + " " + item.size : "replay FAIL " + err);
+            saved.countDown();
+        });
+        if (!saved.await(25, TimeUnit.SECONDS)) out("replay FAIL timeout");
+        call(eng, "stopLocalAudioRecording", callback(eng, "stopLocalAudioRecording", 0, stopped));
+        stopped.await(5, TimeUnit.SECONDS);
+        run[0] = false;
+        tone.join(3000);
+        DcrAudioHook.setVoiceFxPreset(0);
+    }
+
+    /** Экран обрезки, через который Discord меняет аватарку. */
+    private static void crop(Application app) throws Exception {
+        Activity a = DcrOverlay.currentActivity();
+        if (a == null) { out("crop FAIL нет экрана"); return; }
+        File in = new File(app.getCacheDir(), "dcr_in.jpg"), res = new File(app.getCacheDir(), "dcr_out.jpg");
+        //noinspection ResultOfMethodCallIgnored
+        res.delete();
+        Bitmap b = Bitmap.createBitmap(900, 1200, Bitmap.Config.ARGB_8888);
+        b.eraseColor(Color.rgb(88, 101, 242));
+        try (FileOutputStream o = new FileOutputStream(in)) { b.compress(Bitmap.CompressFormat.JPEG, 90, o); }
+        String p = "com.yalantis.ucrop.";
+        Intent i = new Intent().setClassName(app, p + "UCropActivity")
+                .putExtra(p + "InputUri", Uri.fromFile(in)).putExtra(p + "OutputUri", Uri.fromFile(res))
+                .putExtra(p + "AspectRatioX", 1f).putExtra(p + "AspectRatioY", 1f)
+                .putExtra(p + "MaxSizeX", 512).putExtra(p + "MaxSizeY", 512);
+        Handler main = new Handler(Looper.getMainLooper());
+        main.post(() -> a.startActivityForResult(i, 69));
+        Thread.sleep(6000);
+        Activity c = DcrOverlay.currentActivity();
+        out("crop screen=" + (c == null ? null : c.getClass().getName()));
+        if (c == null || c == a) { out("crop FAIL экран не открылся"); return; }
+        Thread.sleep(6000);                       // время на скриншот стенда
+        main.post(() -> {
+            View v = c.findViewById(c.getResources().getIdentifier("menu_crop", "id", app.getPackageName()));
+            out("crop button=" + v + " click=" + (v != null && v.performClick()));
+        });
+        for (int k = 0; k < 20 && res.length() == 0; k++) Thread.sleep(500);
+        Thread.sleep(1000);
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(res.getPath(), o);
+        out((o.outWidth > 0 ? "crop OK " : "crop FAIL ") + o.outWidth + "x" + o.outHeight + " " + res.length() + " байт");
+    }
+}

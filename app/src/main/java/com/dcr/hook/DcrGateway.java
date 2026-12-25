@@ -40,7 +40,7 @@ import de.robv.android.xposed.XposedBridge;
  *   <li>удалённые и изменённые сообщения (лог + пометки прямо в чате);</li>
  *   <li>скрытые каналы и кто сидит в закрытых войсах;</li>
  *   <li>кто в твоём войсе и с чего сидит (ПК / телефон / браузер);</li>
- *   <li>своя активность в профиле и вход как с ПК.</li>
+ *   <li>своя активность в профиле.</li>
  * </ul>
  */
 final class DcrGateway {
@@ -319,8 +319,6 @@ final class DcrGateway {
     static void setLoggingEnabled(boolean v) { DcrPrefs.putBool("msg_log", v); }
     static boolean keeperEnabled() { return DcrPrefs.bool("chat_keeper", true); }
     static void setKeeperEnabled(boolean v) { DcrPrefs.putBool("chat_keeper", v); }
-    static boolean spoofDesktop() { return DcrPrefs.bool("spoof_desktop", true); }
-    static void setSpoofDesktop(boolean v) { DcrPrefs.putBool("spoof_desktop", v); }
     static boolean hiddenInList() { return DcrPrefs.bool("hidden_in_list", true); }
     static void setHiddenInList(boolean v) { DcrPrefs.putBool("hidden_in_list", v); }
     static boolean badgesEnabled() { return DcrPrefs.bool("badges", true); }
@@ -986,7 +984,7 @@ final class DcrGateway {
 
     /* ================================ исходящие ================================ */
 
-    /** Вход как с ПК, полные данные серверов, своя активность. null — не менять. */
+    /** Полные данные серверов, своя активность. null — не менять. */
     static String onOutgoing(String s) throws Exception {
         if (s == null || s.length() < 8 || s.charAt(0) != '{') return null;
         boolean maybeIdentify = s.contains("\"properties\"");
@@ -1004,13 +1002,6 @@ final class DcrGateway {
         if (op != 2) return null;
         JSONObject d = root.optJSONObject("d");
         if (d == null) return null;
-        JSONObject props = d.optJSONObject("properties");
-        if (spoofDesktop() && props != null) {
-            props.put("os", "Windows");
-            props.put("browser", "Discord Client");
-            props.put("device", "");
-            if (props.has("os_version")) props.put("os_version", "10.0.22631");
-        }
         JSONObject cs = d.optJSONObject("client_state");
         if (cs != null) {
             if (cs.has("guild_versions")) cs.put("guild_versions", new JSONObject());
@@ -1581,7 +1572,7 @@ final class DcrGateway {
                 m.serverDeaf = vs.optBoolean("deaf");
                 m.video = vs.optBoolean("self_video");
                 m.streaming = vs.optBoolean("self_stream");
-                m.platform = m.me ? (identifyPatched && spoofDesktop() ? PLATFORM_DESKTOP : PLATFORM_MOBILE)
+                m.platform = m.me ? PLATFORM_MOBILE
                         : platformOf(presence.get(m.id));
                 room.members.add(m);
             }

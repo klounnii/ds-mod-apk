@@ -440,7 +440,7 @@ final class DcrScreens {
         body.addView(section(a, "Discord", false));
         TextView gw = mono(a);
         body.addView(box(a, gw));
-        f.updaters.add(() -> gw.setText(DcrGateway.diagnostics().trim()));
+        f.updaters.add(() -> gw.setText(DcrEngine.diagnostics() + "\n" + DcrGateway.diagnostics().trim()));
 
         body.addView(section(a, "Подключение без VPN", false));
         TextView net = mono(a);
@@ -475,7 +475,7 @@ final class DcrScreens {
         onTap(cp, v -> {
             StringBuilder sb = new StringBuilder();
             sb.append("klounnii · Discord ").append(buildStamp(a)).append("\n\n");
-            sb.append(audio.getText()).append("\n\n").append(DcrGateway.diagnostics()).append("\n\n");
+            sb.append(audio.getText()).append("\n\n").append(DcrEngine.diagnostics()).append("\n").append(DcrGateway.diagnostics()).append("\n\n");
             sb.append("Без VPN: ").append(DcrNet.diagnostics()).append("\n\nВылеты:\n").append(DcrCrash.text()).append("\n\n");
             for (String s : DcrLog.snapshot()) sb.append(s).append('\n');
             copy(a, "klounnii diagnostics", sb.toString());

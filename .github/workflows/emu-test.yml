@@ -96,3 +96,43 @@ jobs:
         with:
           name: emu-${{ matrix.android }}-${{ matrix.net }}
           path: out
+
+  audio:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      ANDROID_SERIAL: localhost:5555
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [ '12.0.0_64only-latest', '14.0.0_64only-latest' ]
+        apk: [ kettu, plain ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: APK, tools, Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          p='Discord-CallRecorder-*.apk'; [ ${{ matrix.apk }} = kettu ] && p='Discord-Kettu-*.apk'
+          gh release download latest -p "$p" -D tmp & dl=$!
+          ( sudo apt-get update -q && sudo apt-get install -yq adb imagemagick ) >/dev/null
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          echo '<permissions><feature name="android.hardware.audio.low_latency"/><feature name="android.hardware.microphone"/></permissions>' > low_latency.xml
+          chmod 644 low_latency.xml
+          docker run -d --name android --privileged -p 5555:5555 \
+            -v "$PWD/low_latency.xml:/vendor/etc/permissions/dcr_low_latency.xml:ro" redroid/redroid:${{ matrix.android }} \
+            androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 androidboot.redroid_gpu_mode=guest
+          for i in $(seq 60); do
+            adb connect localhost:5555 >/dev/null 2>&1
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 2
+          done
+          wait $dl; mv tmp/*.apk discord.apk; ls -la discord.apk
+          adb shell pm list features | grep -E "audio|microphone"
+      - name: Test
+        run: bash tools/emu/audio.sh discord.apk out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-${{ matrix.android }}-${{ matrix.apk }}
+          path: out

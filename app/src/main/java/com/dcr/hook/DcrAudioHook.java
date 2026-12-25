@@ -4,6 +4,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
+import android.media.MediaRecorder;
 import android.os.Build;
 
 import com.dcr.core.DcrPcm;
@@ -362,6 +363,8 @@ public final class DcrAudioHook {
         if (!DcrPcm.isFormatSupported(rate, ch, enc)) return;
         int frames = samples / ch;
         if (frames <= 0 || frames > DcrPcm.MAX_INPUT_FRAMES) return;
+        // звук демонстрации экрана тоже читается через AudioRecord — это не микрофон
+        if (rec.getAudioSource() == MediaRecorder.AudioSource.REMOTE_SUBMIX) return;
         if (!micOwner.accept(rec, true)) return;
 
         int n = frames * ch;

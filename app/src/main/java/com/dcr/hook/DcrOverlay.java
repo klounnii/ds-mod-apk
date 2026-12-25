@@ -76,7 +76,8 @@ public final class DcrOverlay {
             @Override public void onActivityResumed(Activity a) {
                 current = new WeakReference<>(a);
                 resumed = new WeakReference<>(a);
-                attachPill(a);
+                // только свои экраны Discord: на выборе и обрезке фото, входе через браузер и т. п. кнопка мешает
+                if (a.getClass().getName().startsWith("com.discord.")) attachPill(a);
             }
             @Override public void onActivityPaused(Activity a) {
                 if (resumed.get() == a) resumed = new WeakReference<>(null);
@@ -94,6 +95,7 @@ public final class DcrOverlay {
         DcrVoiceWindow.init(app);
         DcrGateway.init(app);
         DcrLog.i("overlay initialized for " + app.getPackageName());
+        DcrSelfTest.start(app);
     }
 
     static Activity currentActivity() {
