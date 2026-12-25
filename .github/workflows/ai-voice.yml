@@ -25,8 +25,6 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
       - uses: actions/cache@v4
         with: { path: ~/ai, key: ai-models-1 }
       - name: Model, speech
@@ -41,7 +39,7 @@ jobs:
             done
             ~/venv/bin/python -m piper -m ~/ai/$v.onnx -f $v-22.wav < tools/ai/text.txt
           done
-          sudo apt-get install -yq sox >/dev/null
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq sox ffmpeg openjdk-21-jdk-headless >/dev/null
           for v in dmitri ruslan irina; do sox $v-22.wav -r 16000 -b 16 -c 1 0-$v.wav gain -n -6; sox $v-22.wav -r 48000 -b 16 -c 1 48-$v.wav gain -n -6; done
       - name: Build and run
         run: |
@@ -68,11 +66,19 @@ jobs:
         env: { HF_HOME: /home/runner/ai/hf }
         run: ~/venv/bin/python tools/ai/score.py tools/ai/text.txt 0-dmitri.wav 0-ruslan.wav 0-irina.wav out/*.wav
       - name: Publish
-        if: always()
+        if: success() || failure()
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          cp 0-*.wav out/ && sudo apt-get install -yq ffmpeg >/dev/null; cd out
+          mkdir -p out; cp 0-*.wav out/; cd out
           for f in *.wav; do ffmpeg -v error -y -i $f -c:a aac -b:a 96k ${f%.wav}.m4a; done
           gh release delete ai-demo --yes --cleanup-tag 2>/dev/null || true; sleep 5
           gh release create ai-demo *.m4a *.wav --target "$GITHUB_SHA" --title "Voice samples (${GITHUB_SHA::7})" \
             --notes "Примеры голосов мода: синтетическая речь, пропущенная через войсмоды." --prerelease --latest=false
+      - name: Model mirror
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          # запасной адрес для мода, если Hugging Face у человека не открывается (Apache-2.0 разрешает)
+          gh release view ai-model >/dev/null 2>&1 && exit 0
+          cp ~/ai/model.gguf meanvc2-120ms-40ms-q8_0.gguf
+          gh release create ai-model meanvc2-120ms-40ms-q8_0.gguf --target "$GITHUB_SHA" --title "Модель ИИ-голосов" --latest=false --prerelease \
+            --notes "MeanVC2 (ASLP@NPU), лицензия Apache-2.0, без изменений из huggingface.co/cstr/MeanVC2-GGUF. SHA-256 $MODEL_SHA"
