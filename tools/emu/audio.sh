@@ -32,6 +32,7 @@ X
     grep -q " DONE" <<<"$l" && break
   done
   adb logcat -b all -d > "$OUT/$mode.log"
+  adb exec-out cat /data/data/$P/files/0recording.ogg > "$OUT/$mode.ogg"
   grep "DCRTEST" "$OUT/$mode.log" | cut -c1-400
   echo "--- мод"; grep -E " DCR +:" "$OUT/$mode.log" | cut -c1-240 | head -40
   echo "--- звук"; grep -iE "OpenSLES|WebRtcAudio|AudioRecord|AudioFlinger.*(record|error)|audio_layer|PhoenixLaunch" "$OUT/$mode.log" | cut -c1-220 | head -30
@@ -41,11 +42,13 @@ X
 done
 echo "=================== ИТОГ"
 need() { if grep DCRTEST "$OUT/fixed.log" | grep -qE "$1"; then echo "OK   $2"; else echo "FAIL $2"; fail=1; fi; }
-need "layer=androidJavaAudio" "движок открывает звук через Java"
+need "layer=.*androidJavaAudio" "движок открывает звук через Java"
 need "mic OK" "микрофон проходит через мод"
 need "call=true" "звонок распознан"
 need "replay OK" "откат сохранён"
 need "crop OK" "обрезка фото работает"
 if grep -E "wm_on_(create|resume)|am_on_" "$OUT/fixed.log" | grep -q "com.discord.nativeapp.MainActivity"; then echo "FAIL запустился новый клиент"; fail=1; else echo "OK   остался обычный клиент"; fi
+if grep -E "am_crash|am_anr" "$OUT/fixed.log" | grep -q "$P"; then echo "FAIL падение Discord"; fail=1; else echo "OK   без падений"; fi
+python3 "$(dirname "$0")/tones.py" "$OUT/fixed.ogg" || fail=1
 echo "контроль: $(grep DCRTEST "$OUT/control.log" | grep -oE "layer=.*|mic (OK|FAIL)|replay (OK|FAIL).*" | tr '\n' ';')"
 exit $fail

@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.net.Uri;
 import android.os.Handler;
@@ -21,8 +22,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
 
 /**
  * Проверка для тестового стенда (tools/emu). На телефоне не запускается: нужен
@@ -117,17 +123,26 @@ final class DcrSelfTest {
         tone.start();
 
         DcrAudioHook.resetSessionCounters();
-        DcrAudioHook.setVoiceFxPreset(1);
+        DcrAudioHook.setVoiceFxPreset(DcrVoiceFx.PRESET_OFF);
+        fakeMicTone();
+        File pad = new File(app.getCacheDir(), "dcr_pad.wav");
+        writeTone(pad, 2000, 4);
         CountDownLatch started = new CountDownLatch(1), stopped = new CountDownLatch(1);
         call(eng, "setAudioInputEnabled", true);
         call(eng, "startLocalAudioRecording", "{\"echoCancellation\":false,\"noiseCancellation\":false}",
                 callback(eng, "startLocalAudioRecording", 1, started));
         started.await(5, TimeUnit.SECONDS);
-        Thread.sleep(9000);
+        // запись движка Discord: 0–4 c чистый голос, 4–8 c «Великан», 8–12 c саундпад (частоты сверяет audio.sh)
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        sleepUntil(t0 + 4000);
+        DcrAudioHook.setVoiceFxPreset(DcrVoiceFx.PRESET_GIANT);
+        sleepUntil(t0 + 8000);
+        DcrAudioHook.setVoiceFxPreset(DcrVoiceFx.PRESET_OFF);
+        DcrAudioHook.playSoundpadFile(pad);
+        sleepUntil(t0 + 12000);
         DcrAudioHook.Stats st = DcrAudioHook.getStats();
         out("mic frames=" + st.micFramesCaptured + " rate=" + st.lastMicSampleRate + " remote frames=" + st.remoteFramesCaptured
-                + " call=" + DcrAudioHook.isCallActive() + " mic=" + DcrAudioHook.isMicActive()
-                + " fx=" + DcrVoiceFx.presetNameRu(DcrAudioHook.getVoiceFxPreset()));
+                + " call=" + DcrAudioHook.isCallActive() + " mic=" + DcrAudioHook.isMicActive());
         out(st.micFramesCaptured > 48000 ? "mic OK" : "mic FAIL");
 
         DcrRecorderEngine re = DcrRecorderEngine.get();
@@ -143,6 +158,38 @@ final class DcrSelfTest {
         run[0] = false;
         tone.join(3000);
         DcrAudioHook.setVoiceFxPreset(0);
+    }
+
+    private static void sleepUntil(long at) throws InterruptedException {
+        long d = at - android.os.SystemClock.elapsedRealtime();
+        if (d > 0) Thread.sleep(d);
+    }
+
+    /** У стенда нет микрофона: подставляем «голос» — 400 Гц — раньше, чем до звука дойдёт мод. */
+    private static void fakeMicTone() throws Exception {
+        final long[] n = {0};
+        XposedBridge.hookMethod(AudioRecord.class.getDeclaredMethod("read", ByteBuffer.class, int.class),
+                new XC_MethodHook(-10000) {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        int len = (Integer) p.getResult();
+                        int rate = ((AudioRecord) p.thisObject).getSampleRate();
+                        ByteBuffer b = ((ByteBuffer) p.args[0]).duplicate().order(ByteOrder.nativeOrder());
+                        int pos = b.position();
+                        for (int i = 0; i + 1 < len; i += 2)
+                            b.putShort(pos + i, (short) (9000 * Math.sin(2 * Math.PI * 400 * n[0]++ / rate)));
+                    }
+                });
+    }
+
+    private static void writeTone(File f, int hz, int sec) throws Exception {
+        int rate = 48000, n = rate * sec;
+        ByteBuffer b = ByteBuffer.allocate(44 + n * 2).order(ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(36 + n * 2).put("WAVEfmt ".getBytes()).putInt(16).putShort((short) 1)
+                .putShort((short) 1).putInt(rate).putInt(rate * 2).putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes()).putInt(n * 2);
+        for (int i = 0; i < n; i++) b.putShort((short) (9000 * Math.sin(2 * Math.PI * hz * i / rate)));
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(b.array()); }
     }
 
     /** Экран обрезки, через который Discord меняет аватарку. */

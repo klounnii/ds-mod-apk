@@ -115,7 +115,7 @@ jobs:
         run: |
           p='Discord-CallRecorder-*.apk'; [ ${{ matrix.apk }} = kettu ] && p='Discord-Kettu-*.apk'
           gh release download latest -p "$p" -D tmp & dl=$!
-          ( sudo apt-get update -q && sudo apt-get install -yq adb imagemagick ) >/dev/null
+          ( sudo apt-get update -q && sudo apt-get install -yq adb imagemagick ffmpeg ) >/dev/null
           sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           echo '<permissions><feature name="android.hardware.audio.low_latency"/><feature name="android.hardware.microphone"/></permissions>' > low_latency.xml
           chmod 644 low_latency.xml
