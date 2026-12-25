@@ -34,7 +34,7 @@ jobs:
           ls -la tools/ui-shots/shots
           gh release delete ui-shots --yes --cleanup-tag 2>/dev/null || true
           for i in 1 2 3 4; do
-            gh release create ui-shots tools/ui-shots/shots/*.png --target "$GITHUB_SHA" \
+            gh release create ui-shots tools/ui-shots/shots/*.png \
               --title "UI screenshots (${GITHUB_SHA::7})" --notes "Рендер меню мода (Robolectric)." \
               --prerelease --latest=false && exit 0
             sleep $((i * 30))

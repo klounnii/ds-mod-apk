@@ -161,7 +161,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
           cat > notes.md <<NOTES
           ## Discord ${DISCORD_VERSION} + Kettu + Call Recorder (без root)
 
@@ -185,11 +184,18 @@ jobs:
           \`DiscordCallRecorder-module.apk\` — только модуль, для LSPosed / LSPatch Manager.
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create latest dist/*.apk \
-            --target "$GITHUB_SHA" \
-            --title "Discord ${DISCORD_VERSION} + Kettu + Call Recorder (готовый APK)" \
-            --notes-file notes.md \
-            --latest
+          TITLE="Discord ${DISCORD_VERSION} + Kettu + Call Recorder (готовый APK)"
+          # Старые файлы не трогаем, пока не выложены новые: ссылки не должны пропадать, даже если шаг упадёт.
+          if gh release view latest >/dev/null 2>&1; then
+            for i in 1 2 3; do gh release upload latest dist/*.apk --clobber && ok=1 && break; sleep $((i * 10)); done
+            [ -n "$ok" ]
+            gh release edit latest --title "$TITLE" --notes-file notes.md --latest
+            gh release view latest --json assets --jq '.assets[].name' | while read -r n; do
+              [ -f "dist/$n" ] || gh release delete-asset latest "$n" --yes
+            done
+          else
+            gh release create latest dist/*.apk --title "$TITLE" --notes-file notes.md --latest
+          fi
 
   # Готовый APK ставится на настоящий arm64 Android: сборка красная, если Discord не открывается.
   start-test:
