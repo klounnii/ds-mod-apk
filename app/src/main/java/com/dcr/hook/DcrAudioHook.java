@@ -80,13 +80,15 @@ public final class DcrAudioHook {
     private static final class Clip {
         final float[] pcm;                 // 48 кГц моно
         final String name;
+        final boolean loop;
         final Tap mic = new Tap(), spk = new Tap();
         volatile boolean stopping;
         volatile long startedNs = System.nanoTime();
 
-        Clip(float[] pcm, String name) {
+        Clip(float[] pcm, String name, boolean loop) {
             this.pcm = pcm;
             this.name = name;
+            this.loop = loop;
         }
     }
 
@@ -99,7 +101,7 @@ public final class DcrAudioHook {
     }
 
     private static volatile Clip clip;
-    private static volatile boolean spLoop;
+    private static volatile boolean spInRecording = true;
     private static volatile float spVolume = 1f;
     private static volatile boolean spReplaceMic;
     private static volatile boolean spLocalMonitor = true;
@@ -146,6 +148,7 @@ public final class DcrAudioHook {
         float[] pcm = new float[4096];
         short[] stereo = new short[DcrPcm.MAX_INPUT_FRAMES * 2 * 4];
         float[] soundpad = new float[4096];
+        float[] voice = new float[0];
 
         float[] pcm(int n) {
             if (pcm.length < n) pcm = new float[n];
@@ -293,6 +296,7 @@ public final class DcrAudioHook {
     }
 
     private static void onTrackWrite(AudioTrack track, Object[] args, Scratch s) {
+        if (Boolean.TRUE.equals(ownTrack.get())) return;
         if (args == null || args.length < 2 || args[0] == null) return;
         int rate = track.getSampleRate();
         int ch = track.getChannelCount();
@@ -349,7 +353,69 @@ public final class DcrAudioHook {
                 writePcm(pcm, n, data, offset, enc);
             }
         }
+        Cue q = cue;
+        if (q != null) {
+            q.mix(pcm, frames, ch, rate);
+            writePcm(pcm, n, data, offset, enc);
+            if (q.done) cue = null;
+        }
     }
+
+    /* ------------- звук входа и выхода: слышишь только ты, в запись не попадает ------------- */
+
+    private static final class Cue {
+        final float[] pcm;
+        double pos;
+        volatile boolean done;
+
+        Cue(float[] pcm) { this.pcm = pcm; }
+
+        void mix(float[] out, int frames, int ch, int rate) {
+            double step = DcrPcm.TARGET_SAMPLE_RATE / (double) rate;
+            for (int i = 0; i < frames; i++, pos += step) {
+                int k = (int) pos;
+                if (k + 1 >= pcm.length) {
+                    done = true;
+                    return;
+                }
+                float f = (float) (pos - k), v = pcm[k] + (pcm[k + 1] - pcm[k]) * f;
+                for (int c = 0; c < ch; c++) out[i * ch + c] = DcrPcm.clamp(out[i * ch + c] + v);
+            }
+        }
+    }
+
+    private static volatile Cue cue;
+
+    /** Проиграть короткий звук себе в наушники: в звонке — внутри потока Discord, иначе отдельно. */
+    static void playCue(float[] mono48k) {
+        if (isRemoteActive()) {
+            cue = new Cue(mono48k);
+            return;
+        }
+        new Thread(() -> {
+            try {
+                short[] pcm = new short[mono48k.length];
+                for (int i = 0; i < pcm.length; i++) pcm[i] = DcrPcm.floatToI16(mono48k[i]);
+                AudioTrack t = new AudioTrack(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build(),
+                        new android.media.AudioFormat.Builder().setSampleRate(DcrPcm.TARGET_SAMPLE_RATE)
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build(),
+                        pcm.length * 2, AudioTrack.MODE_STATIC, android.media.AudioManager.AUDIO_SESSION_ID_GENERATE);
+                ownTrack.set(true);
+                t.write(pcm, 0, pcm.length);
+                ownTrack.set(false);
+                t.play();
+                Thread.sleep(pcm.length * 1000L / DcrPcm.TARGET_SAMPLE_RATE + 200);
+                t.release();
+            } catch (Throwable e) {
+                DcrLog.e("cue", e);
+            }
+        }, "dcr-cue").start();
+    }
+
+    /** Свои дорожки мод не перехватывает. */
+    private static final ThreadLocal<Boolean> ownTrack = new ThreadLocal<>();
 
     /* ----------------------------- микрофон ----------------------------- */
 
@@ -400,12 +466,21 @@ public final class DcrAudioHook {
             voiceFx.configure(preset, rate);
             float[] sp = null;
             int got = 0;
+            boolean clean = !spInRecording && (spActive || voiceFx.settling());
+            if (clean && s.voice.length < frames) s.voice = new float[frames];
+            voiceFx.voiceOnly = clean ? s.voice : null;
             if (spActive) {
                 sp = s.soundpad(frames);
                 got = pullSoundpad(sp, frames, rate, false);
             }
             voiceFx.processInterleaved(pcm, frames, ch, true, sp, got, spReplaceMic, 0.85f);
             writePcm(pcm, n, data, offset, enc);
+            if (clean) {            // в войсе звук слышно, в запись и откат идёт только голос
+                lastMicNs = System.nanoTime();
+                micLevel = rms(s.voice, frames);
+                pushToRing(s.voice, frames, rate, 1, s, micRing, micFrames, false);
+                return;
+            }
         }
 
         lastMicNs = System.nanoTime();
@@ -530,13 +605,13 @@ public final class DcrAudioHook {
                 if (k > 0) System.arraycopy(c.pcm, t.pos, out, n, k);
                 t.pos += Math.max(0, k);
                 n += Math.max(0, k);
-                if (t.pos >= c.pcm.length && !rewind(t)) break;
+                if (t.pos >= c.pcm.length && !rewind(c, t)) break;
                 continue;
             }
             if (t.pendingPos >= t.pendingLen) {
                 int k = Math.min(t.block.length, c.pcm.length - t.pos);
                 if (k <= 0) {
-                    if (rewind(t)) continue;
+                    if (rewind(c, t)) continue;
                     break;
                 }
                 System.arraycopy(c.pcm, t.pos, t.block, 0, k);
@@ -552,7 +627,10 @@ public final class DcrAudioHook {
             n += k;
         }
         float v = spVolume;
-        for (int i = 0; i < n; i++) out[i] *= stop ? v * (n - i) / n : v;      // «Стоп» — без щелчка
+        for (int i = 0; i < n; i++) {
+            float x = out[i] * (stop ? v * (n - i) / n : v);      // «Стоп» — без щелчка
+            out[i] = v > 1f ? DcrPcm.softLimit(x) : x;
+        }
         if (stop || n < frames) {
             t.done = true;
             settleClip(c);
@@ -560,8 +638,8 @@ public final class DcrAudioHook {
         return n;
     }
 
-    private static boolean rewind(Tap t) {
-        if (!spLoop) return false;
+    private static boolean rewind(Clip c, Tap t) {
+        if (!c.loop) return false;
         t.pos = 0;
         return true;
     }
@@ -693,12 +771,13 @@ public final class DcrAudioHook {
         return c != null && clip == c && !c.stopping ? c.name : null;
     }
 
-    public static void setSoundpadLoop(boolean on) { spLoop = on; }
+    /** Слышно ли звуки саундпада в записи и откате (в войсе они слышны всегда). */
+    public static void setSoundpadInRecording(boolean on) { spInRecording = on; }
 
-    public static boolean getSoundpadLoop() { return spLoop; }
+    public static boolean getSoundpadInRecording() { return spInRecording; }
 
-    /** Громкость саундпада: 0..1. */
-    public static void setSoundpadVolume(float v) { spVolume = Math.max(0f, Math.min(1f, v)); }
+    /** Общая громкость саундпада: 0..2 (выше 100% — с мягким ограничителем). */
+    public static void setSoundpadVolume(float v) { spVolume = Math.max(0f, Math.min(2f, v)); }
 
     public static float getSoundpadVolume() { return spVolume; }
 
@@ -717,13 +796,22 @@ public final class DcrAudioHook {
 
     /** Декодирует файл (MP3/WAV/M4A/OGG/...) в 48 кГц моно и запускает его в микрофон. Не вызывать из UI-потока. */
     public static void playSoundpadFile(File file) throws Exception {
+        playSoundpadFile(file, 1f, true, false);
+    }
+
+    /** gain 0..4 — громкость именно этого звука, norm — выровнять с остальными, loop — по кругу. */
+    static void playSoundpadFile(File file, float gain, boolean norm, boolean loop) throws Exception {
         if (!isMicActive() && !isRemoteActive()) {
             throw new IllegalStateException("Звук слышно только в звонке — сначала зайди в голосовой канал.");
         }
         float[] decoded = DcrSoundpadDecoder.decodeToMono48k(file, SOUNDPAD_MAX_FRAMES);
         if (decoded.length == 0) throw new IllegalStateException("Файл не содержит аудио");
-        normalize(decoded);
-        clip = new Clip(decoded, file.getName());
+        if (norm) normalize(decoded);
+        if (gain != 1f) {
+            for (int i = 0; i < decoded.length; i++) decoded[i] *= gain;
+        }
+        if (gain > 1f || !norm) DcrPcm.limit(decoded, DcrPcm.TARGET_SAMPLE_RATE, 0.95f);
+        clip = new Clip(decoded, file.getName(), loop);
         DcrEngine.refreshProcessing(0);
     }
 }

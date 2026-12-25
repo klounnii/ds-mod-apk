@@ -51,6 +51,7 @@ public class DcrEntry implements IXposedHookLoadPackage, IXposedHookZygoteInit {
         DcrNet.install();
         DcrEngine.install(lpparam.classLoader);
         DcrAudioHook.install();
+        DcrSpeaking.install(lpparam.classLoader);
         DcrGateway.install(lpparam.classLoader);
         DcrRest.install(lpparam.classLoader);
         installActivityResultHook();

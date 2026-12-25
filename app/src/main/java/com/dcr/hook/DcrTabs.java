@@ -19,9 +19,7 @@ import android.widget.TextView;
 
 import com.dcr.core.DcrVoiceFx;
 
-import java.io.File;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -35,11 +33,10 @@ import static com.dcr.hook.DcrUi.*;
 final class DcrTabs {
     private DcrTabs() {}
 
-    static final int SURFACE = CARD;
-    static final int FAINT = TEXT2;
-    static final int PURPLE = 0xFF9B59F6;
+    static final int FAINT = TEXT3;
     static final int SKY = 0xFF0EA5E9;
-    static final int GRAY = 0xFF4E5058;
+    static final int GRAY = TEXT2;
+    static final int PINK = 0xFFF47FB0;
     static final int AMBER = 0xFFF59E0B;
 
     /* Иконки и цвета войсмодов (как DCRFXSymbol / DCRFXColor). */
@@ -51,12 +48,12 @@ final class DcrTabs {
             IconView.SPARKLES, IconView.HISTORY, IconView.PERSON, IconView.FACE,
             IconView.PERSON, IconView.LIVE, IconView.BUBBLE};
     static final int[] FX_COLOR = {
-            0xFF4E5058, 0xFFA0785A, 0xFFF23F43, 0xFFF0B232,
-            0xFF00A8FC, 0xFF23A55A, 0xFF5865F2, 0xFFE67E22,
+            0xFF4E5058, 0xFFA0785A, 0xFFE5484D, 0xFFE2A336,
+            0xFF00A8FC, 0xFF30A46C, 0xFF5865F2, 0xFFE67E22,
             0xFFEB459E, 0xFF3B82F6, 0xFF3BA55C, 0xFF1ABC9C,
-            0xFF7F8C8D, 0xFF0EA5E9, 0xFF9B59F6, 0xFF7C3AED,
-            0xFFFF73C0, 0xFFB08968, 0xFFD946EF, 0xFF22C1A4,
-            0xFF4A7DFF, 0xFFEF7D32, 0xFF94A3B8};
+            0xFF7F8C8D, 0xFF0EA5E9, 0xFF8E7CF0, 0xFF7C3AED,
+            0xFFF47FB0, 0xFF8E7F6A, 0xFFD9467A, 0xFF22B8CF,
+            0xFF4C6EF5, 0xFFC2410C, 0xFF94A3B8};
 
     static int alpha(int color, float a) {
         return (Math.round(a * 255) << 24) | (color & 0x00FFFFFF);
@@ -64,9 +61,9 @@ final class DcrTabs {
 
     /* ================================ строительные блоки ================================ */
 
-    /** Заголовок раздела: «В ВОЙСЕ», «МИКРОФОН»… */
+    /** Заголовок раздела: «В войсе», «Микрофон»… */
     static TextView section(Context c, String s, boolean first) {
-        TextView t = text(c, s.toUpperCase(new Locale("ru")), 12, FAINT, true);
+        TextView t = text(c, s, 12, FAINT, true);
         t.setPadding(dp(c, 4), first ? 0 : dp(c, 20), 0, dp(c, 8));
         return t;
     }
@@ -91,8 +88,8 @@ final class DcrTabs {
         row.setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9));
         boolean mono = color == Color.WHITE;
         FrameLayout tile = new FrameLayout(c);
-        tile.setBackground(round(mono ? Color.WHITE : alpha(color, 0.17f), dp(c, 8)));
-        IconView iv = new IconView(c, icon, mono ? 0xFF0A0A0B : color);
+        tile.setBackground(round(mono ? SEL : alpha(color, 0.17f), dp(c, 9)));
+        IconView iv = new IconView(c, icon, mono ? TEXT : color);
         tile.addView(iv, new FrameLayout.LayoutParams(dp(c, 16), dp(c, 16), Gravity.CENTER));
         row.addView(tile, lp(dp(c, 30), dp(c, 30)));
         LinearLayout texts = vbox(c);
@@ -150,8 +147,8 @@ final class DcrTabs {
         t.setPadding(dp(c, 14), dp(c, 13), dp(c, 16), dp(c, 13));
         t.setBackground(pressable(roundStroke(SURFACE, dp(c, 20), dp(c, 1), CARD_STROKE), dp(c, 20)));
         FrameLayout tile = new FrameLayout(c);
-        tile.setBackground(round(color, dp(c, 13)));
-        tile.addView(new IconView(c, icon, Color.WHITE), new FrameLayout.LayoutParams(dp(c, 19), dp(c, 19), Gravity.CENTER));
+        tile.setBackground(round(alpha(color, 0.17f), dp(c, 13)));
+        tile.addView(new IconView(c, icon, color), new FrameLayout.LayoutParams(dp(c, 19), dp(c, 19), Gravity.CENTER));
         t.addView(tile, lp(dp(c, 40), dp(c, 40)));
         LinearLayout texts = vbox(c);
         texts.setPadding(dp(c, 12), 0, dp(c, 8), 0);
@@ -200,39 +197,34 @@ final class DcrTabs {
             setStatus(mic, m ? (st.lastMicSampleRate >= 1000 ? "Микрофон " + st.lastMicSampleRate / 1000 + "к" : "Микрофон ✓") : "Микрофон —", m ? GREEN : YELLOW);
         });
 
-        ListRow rec = wideTile(a, IconView.RECORD, RED, "Записать звонок",
-                "MP4 как на ПК: все демки, участники, кто говорит, дата и время");
-        onTap(rec.root, v -> {
-            if (eng.activeMode() == DcrRecorderEngine.MODE_SCREEN) {
-                stopAndShow(a);
-            } else if (eng.activeMode() == DcrRecorderEngine.MODE_VOICE) {
-                DcrSheet.toast(a, "Сейчас идёт запись звука — останови её во вкладке «Ещё»");
-            } else {
-                eng.startScreen(a, err -> {
-                    DcrOverlay.refreshPills();
-                    if (err != null) DcrSheet.message(DcrSheet.top(a), "Не получилось начать запись", err);
-                    else DcrSheet.toast(a, "Запись пошла — кнопка покажет время");
-                });
-                f.dismiss();
-            }
-        });
-        body.addView(rec.root, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout main = new FrameLayout(a);
+        body.addView(main, gap(a, 12));
+        final int[] shownMode = {-1};
+        final Runnable[] live = {null};
         f.updaters.add(() -> {
-            if (eng.activeMode() == DcrRecorderEngine.MODE_SCREEN) {
-                rec.title.setText("Идёт запись · " + DcrSheet.mmss(eng.elapsedSeconds()));
-                rec.title.setTextColor(RED);
-                rec.subtitle.setText("Нажми, чтобы остановить и сохранить MP4");
-            } else {
-                rec.title.setText("Записать звонок");
-                rec.title.setTextColor(TEXT);
-                rec.subtitle.setText("MP4 как на ПК: все демки, участники, кто говорит, дата и время");
+            int m = eng.activeMode();
+            if (m != shownMode[0]) {
+                boolean first = shownMode[0] < 0;
+                shownMode[0] = m;
+                main.removeAllViews();
+                View v = m == DcrRecorderEngine.MODE_SCREEN || m == DcrRecorderEngine.MODE_VOICE ? recordingCard(a, live) : recordTile(f, live);
+                main.addView(v);
+                if (!first) {
+                    v.setAlpha(0f);
+                    v.animate().alpha(1f).setDuration(220).start();
+                }
             }
+            if (live[0] != null) live[0].run();
         });
 
         if (DcrPrefs.replayEnabled()) body.addView(replayCard(f), gap(a, 12));
 
         body.addView(section(a, "В войсе", false));
         body.addView(voiceCard(f), gap(a, 12));
+
+        IosSwitch watchSw = toggle(a, DcrAutoWatch.enabled());
+        ListRow watch = listRow(a, IconView.TV, RED, "Открывать демку сама", "Кто-то стримит — демка открывается и попадает в откат", watchSw);
+        watchSw.setOnChange(DcrAutoWatch::setEnabled);
 
         IosSwitch winSw = toggle(a, DcrPrefs.voiceWindow());
         ListRow win = listRow(a, IconView.WINDOW, Color.WHITE, "Окно войса",
@@ -246,7 +238,7 @@ final class DcrTabs {
             if (DcrPrefs.voiceWindow() && !DcrVoiceWindow.canDraw(a)) requestOverlayPermission(a);
             else winSw.toggle();
         });
-        body.addView(group(a, win.root), gap(a, 12));
+        body.addView(group(a, watch.root, win.root), gap(a, 12));
         f.updaters.add(() -> {
             if (DcrPrefs.voiceWindow() && !DcrVoiceWindow.canDraw(a)) {
                 win.subtitle.setText("Нужно разрешение «Поверх других окон» — нажми сюда");
@@ -260,7 +252,13 @@ final class DcrTabs {
 
         ListRow saved = listRow(a, IconView.FOLDER, YELLOW, "Сохранённые записи", null, null);
         tappable(saved.root, v -> DcrSheet.showRecordings(a));
-        body.addView(group(a, saved.root));
+        ListRow stats = listRow(a, IconView.CHART, PURPLE, "Статистика войса", null, null);
+        tappable(stats.root, v -> DcrVoiceStats.showScreen(a));
+        f.updaters.add(() -> {
+            long t = DcrVoiceStats.today();
+            stats.detail.setText(t >= 60 ? "сегодня " + DcrSheet.mmss(t) : "");
+        });
+        body.addView(group(a, saved.root, stats.root));
         final Context app = a.getApplicationContext();
         new Thread(() -> {
             int n = DcrRecordingStore.list(app, eng.activeFileName()).size();
@@ -268,12 +266,75 @@ final class DcrTabs {
         }, "dcr-count").start();
     }
 
+    private static View recordTile(DcrSheet.Frame f, Runnable[] live) {
+        Activity a = f.activity;
+        live[0] = null;
+        ListRow rec = wideTile(a, IconView.RECORD, RED, "Записать звонок", "MP4 как на ПК: все демки, участники, кто говорит, дата и время");
+        onTap(rec.root, v -> {
+            DcrRecorderEngine.get().startScreen(a, err -> {
+                DcrOverlay.refreshPills();
+                if (err != null) DcrSheet.message(DcrSheet.top(a), "Не получилось начать запись", err);
+                else DcrBanner.show(IconView.RECORD, RED, "Запись пошла", "Кнопка покажет время, останови из меню");
+            });
+            f.dismiss();
+        });
+        return rec.root;
+    }
+
+    /** Красная карточка «ИДЁТ ЗАПИСЬ»: таймер, что пишется, кто говорит, «Остановить и сохранить». */
+    static View recordingCard(Activity a, Runnable[] live) {
+        DcrRecorderEngine eng = DcrRecorderEngine.get();
+        LinearLayout card = vbox(a);
+        card.setBackground(roundStroke(alpha(RED, 0.12f), dp(a, 22), dp(a, 1), alpha(RED, 0.35f)));
+        card.setPadding(dp(a, 14), dp(a, 16), dp(a, 14), dp(a, 14));
+        LinearLayout head = hbox(a);
+        View dot = new View(a);
+        dot.setBackground(round(RED, dp(a, 6)));
+        head.addView(dot, lpMargins(dp(a, 12), dp(a, 12), dp(a, 4), 0, dp(a, 8), 0));
+        ValueAnimator pulse = ValueAnimator.ofFloat(1f, 0.2f);
+        pulse.setDuration(800);
+        pulse.setRepeatMode(ValueAnimator.REVERSE);
+        pulse.setRepeatCount(ValueAnimator.INFINITE);
+        pulse.addUpdateListener(x -> dot.setAlpha((Float) x.getAnimatedValue()));
+        DcrSheet.whileAttached(dot, pulse);
+        TextView title = text(a, "ИДЁТ ЗАПИСЬ", 12, RED, true);
+        title.setTypeface(heavy());
+        head.addView(title);
+        card.addView(head);
+        TextView timer = DcrUi.mono(text(a, "00:00", 44, TEXT, true));
+        timer.setIncludeFontPadding(false);
+        card.addView(timer, lpMargins(-1, -2, dp(a, 4), dp(a, 6), 0, dp(a, 4)));
+        TextView status = text(a, "", 13, TEXT2, false);
+        status.setLineSpacing(0, 1.12f);
+        card.addView(status, lpMargins(-1, -2, dp(a, 4), 0, dp(a, 4), 0));
+        TextView talk = text(a, "Тишина", 13, FAINT, true);
+        card.addView(talk, lpMargins(-1, -2, dp(a, 4), dp(a, 6), 0, 0));
+        LinearLayout stop = bigButton(a, IconView.STOP, "Остановить и сохранить", alpha(RED, 0.22f), 0xFFFF9A9D);
+        ((GradientDrawable) stop.getBackground()).setStroke(dp(a, 1), alpha(RED, 0.4f));
+        stop.setMinimumHeight(dp(a, 52));
+        onTap(stop, v -> stopAndShow(a));
+        card.addView(stop, lpMargins(-1, -2, 0, dp(a, 14), 0, 0));
+        live[0] = () -> {
+            timer.setText(DcrSheet.mmss(eng.elapsedSeconds()));
+            int n = eng.videosInFrame();
+            status.setText((eng.activeMode() == DcrRecorderEngine.MODE_VOICE ? "Войс · WAV"
+                    : n > 0 ? "Звонок как на ПК · демок в кадре: " + n : "Звонок как на ПК · участники в кадре, демка появится, когда её откроют")
+                    + (!eng.includeMicrophone ? " · твой микрофон не пишется"
+                    : eng.noiseGateOn ? " · твой микрофон пишется · шумодав" : " · твой микрофон пишется"));
+            boolean them = DcrAudioHook.isRemoteSpeaking(), me = eng.includeMicrophone && DcrAudioHook.isMicSpeaking();
+            talk.setText(them && me ? "Говорят: собеседники и ты" : them ? "Говорят: собеседники" : me ? "Говоришь: ты" : "Тишина");
+            talk.setTextColor(them || me ? GREEN : FAINT);
+        };
+        live[0].run();
+        return card;
+    }
+
     /** «В войсе»: кто в канале и с чего сидит (из gateway), иначе — подсказка. */
     static View voiceCard(DcrSheet.Frame f) {
         Activity a = f.activity;
         LinearLayout card = vbox(a);
-        card.setBackground(roundStroke(SURFACE, dp(a, 16), dp(a, 1), CARD_STROKE));
-        card.setPadding(dp(a, 12), dp(a, 10), dp(a, 12), dp(a, 10));
+        card.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
+        card.setPadding(dp(a, 12), dp(a, 12), dp(a, 14), dp(a, 10));
         final String[] sig = {null};
         f.updaters.add(() -> {
             DcrGateway.VoiceRoom room = DcrGateway.voiceRoom();
@@ -302,7 +363,7 @@ final class DcrTabs {
             LinearLayout head = hbox(a);
             head.addView(new IconView(a, IconView.SPEAKER, GREEN), lp(dp(a, 14), dp(a, 14)));
             TextView pl = text(a, room.guildName != null ? room.channelName + " · " + room.guildName : room.channelName,
-                    13, 0xFFB5BAC1, true);
+                    13, TEXT2, true);
             pl.setSingleLine(true);
             pl.setEllipsize(TextUtils.TruncateAt.END);
             pl.setPadding(dp(a, 6), 0, 0, 0);
@@ -321,72 +382,54 @@ final class DcrTabs {
         return card;
     }
 
+    /** Участник как на ПК: аватарка с зелёным кольцом, ник, под ним — с чего сидит, справа — эфир, камера, мут. */
     private static View memberRow(Context c, DcrGateway.VoiceMember m) {
         LinearLayout row = hbox(c);
-        row.setPadding(0, dp(c, 4), 0, dp(c, 4));
-        row.setTag(m.me ? "me" : "remote");
-        FrameLayout av = new FrameLayout(c);
-        int hue = (int) (Math.abs((long) m.id.hashCode()) % 6);
-        int[] avc = {0xFF5865F2, 0xFF3BA55C, 0xFFFAA61A, 0xFFED4245, 0xFFEB459E, 0xFF747F8D};
-        View ring = new View(c);
-        ring.setTag("ring");
-        ring.setBackground(roundStroke(Color.TRANSPARENT, dp(c, 16), dp(c, 2), Color.TRANSPARENT));
-        av.addView(ring, new FrameLayout.LayoutParams(dp(c, 32), dp(c, 32)));
-        TextView ini = text(c, m.name.isEmpty() ? "?" : m.name.substring(0, 1).toUpperCase(), 12, Color.WHITE, true);
-        ini.setGravity(Gravity.CENTER);
-        ini.setBackground(round(avc[hue], dp(c, 13)));
-        av.addView(ini, new FrameLayout.LayoutParams(dp(c, 26), dp(c, 26), Gravity.CENTER));
-        row.addView(av, lp(dp(c, 32), dp(c, 32)));
-        TextView n = text(c, m.name + (m.me ? " (ты)" : ""), 14, TEXT, true);
+        row.setMinimumHeight(dp(c, 46));
+        row.setTag(m.id);
+        DcrAvatars.AvatarView av = new DcrAvatars.AvatarView(c, m.avatarUrl, m.id, m.name, 32);
+        av.setTag("avatar");
+        row.addView(av);
+        LinearLayout t = vbox(c);
+        t.setPadding(dp(c, 9), 0, dp(c, 6), 0);
+        TextView n = text(c, m.name + (m.me ? " (ты)" : ""), 15, TEXT, true);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
-        n.setPadding(dp(c, 10), 0, dp(c, 6), 0);
-        row.addView(n, weight(1));
+        t.addView(n);
         int pi = m.platform == DcrGateway.PLATFORM_DESKTOP ? IconView.DESKTOP
                 : m.platform == DcrGateway.PLATFORM_MOBILE ? IconView.MOBILE
                 : m.platform == DcrGateway.PLATFORM_WEB ? IconView.GLOBE : 0;
+        int pc = pi == IconView.DESKTOP ? BLURPLE : pi == IconView.MOBILE ? GREEN : FAINT;
+        LinearLayout pb = hbox(c);
+        if (pi != 0) pb.addView(new IconView(c, pi, pc), lpMargins(dp(c, 11), dp(c, 11), 0, 0, dp(c, 4), 0));
+        pb.addView(text(c, pi != 0 ? DcrGateway.platformName(m.platform) : "не в сети / скрыт", 11, pc, true));
+        t.addView(pb, lpMargins(-2, -2, 0, dp(c, 1), 0, 0));
+        row.addView(t, weight(1));
         if (m.streaming) {
-            TextView live = text(c, "LIVE", 10, Color.WHITE, true);
-            live.setBackground(round(RED, dp(c, 4)));
-            live.setPadding(dp(c, 4), dp(c, 1), dp(c, 4), dp(c, 1));
-            row.addView(live, lpMargins(-2, -2, 0, 0, dp(c, 6), 0));
+            TextView live = text(c, "В ЭФИРЕ", 9, Color.WHITE, true);
+            live.setTypeface(heavy());
+            live.setBackground(round(RED, dp(c, 5)));
+            live.setPadding(dp(c, 5), dp(c, 2), dp(c, 5), dp(c, 2));
+            row.addView(live, lpMargins(-2, -2, 0, 0, dp(c, 8), 0));
         }
-        if (m.video) row.addView(new IconView(c, IconView.VIDEO, FAINT), lpMargins(dp(c, 15), dp(c, 15), 0, 0, dp(c, 6), 0));
+        if (m.video) row.addView(new IconView(c, IconView.VIDEO, TEXT2), lpMargins(dp(c, 15), dp(c, 15), 0, 0, dp(c, 8), 0));
         if (m.selfMute || m.serverMute) row.addView(new IconView(c, IconView.MIC_OFF, m.serverMute ? RED : FAINT),
-                lpMargins(dp(c, 15), dp(c, 15), 0, 0, dp(c, 6), 0));
-        if (m.selfDeaf || m.serverDeaf) row.addView(new IconView(c, IconView.DEAF, m.serverDeaf ? RED : FAINT),
-                lpMargins(dp(c, 15), dp(c, 15), 0, 0, dp(c, 6), 0));
-        if (pi != 0) {
-            TextView plat = text(c, DcrGateway.platformName(m.platform), 11, FAINT, true);
-            LinearLayout pb = hbox(c);
-            pb.setBackground(round(0xFF232428, dp(c, 8)));
-            pb.setPadding(dp(c, 6), dp(c, 3), dp(c, 7), dp(c, 3));
-            pb.addView(new IconView(c, pi, FAINT), lpMargins(dp(c, 12), dp(c, 12), 0, 0, dp(c, 4), 0));
-            pb.addView(plat);
-            row.addView(pb);
-        }
+                lpMargins(dp(c, 15), dp(c, 15), 0, 0, dp(c, 8), 0));
+        if (m.selfDeaf || m.serverDeaf) row.addView(new IconView(c, IconView.DEAF, m.serverDeaf ? RED : FAINT), lp(dp(c, 15), dp(c, 15)));
         return row;
     }
 
-    /** Зелёное кольцо у говорящего: ты — по своему микрофону, собеседники — по звуку звонка. */
+    /** Зелёное кольцо у говорящего: по событиям самого Discord, а нет их — по звуку звонка. */
     private static void updateSpeaking(LinearLayout card, DcrGateway.VoiceRoom room) {
         if (room == null) return;
-        boolean meTalk = DcrAudioHook.isMicSpeaking();
-        boolean remoteTalk = DcrAudioHook.isRemoteSpeaking();
-        int remotes = 0;
-        for (DcrGateway.VoiceMember m : room.members) if (!m.me) remotes++;
+        Set<String> on = DcrSpeaking.talking(room.members, true, new boolean[1]);
         for (int i = 0; i < card.getChildCount(); i++) {
             View row = card.getChildAt(i);
-            Object tag = row.getTag();
-            if (tag == null) continue;
-            View ring = row.findViewWithTag("ring");
-            if (ring == null) continue;
-            boolean on = "me".equals(tag) ? meTalk : (remoteTalk && remotes == 1);
-            ((GradientDrawable) ring.getBackground()).setStroke(dp(card.getContext(), 2), on ? GREEN : Color.TRANSPARENT);
+            View av = row.getTag() != null ? row.findViewWithTag("avatar") : null;
+            if (av != null) ((DcrAvatars.AvatarView) av).setTalking(on.contains((String) row.getTag()));
         }
     }
 
-    /** Карточка «Откат»: ползунок 1–45 мин, быстрые кнопки, «Сохранить последние N мин». */
     /** Короткая длительность: «30с», «1:35», «5 мин», «1.5 ч» — как DCRShortSpan из iOS. */
     static String shortSpan(double t) {
         if (t < 60) return Math.round(t) + " с";
@@ -396,6 +439,7 @@ final class DcrTabs {
         return (h % 1.0) < 0.05 ? Math.round(h) + " ч" : String.format(Locale.US, "%.1f ч", h);
     }
 
+    /** Карточка «Откат»: дорожка звонка, быстрые длины, «Сохранить последние N мин». */
     static LinearLayout replayCard(DcrSheet.Frame f) {
         Activity a = f.activity;
         DcrRecorderEngine eng = DcrRecorderEngine.get();
@@ -425,7 +469,7 @@ final class DcrTabs {
         // «момент» + «К сейчас»
         LinearLayout momentRow = hbox(a);
         TextView moment = text(a, "", 13, TEXT2, true);
-        moment.setTypeface(android.graphics.Typeface.MONOSPACE);
+        DcrUi.mono(moment);
         momentRow.addView(moment, weight(1));
         TextView nowBtn = text(a, "К сейчас", 12, YELLOW, true);
         nowBtn.setPadding(dp(a, 8), dp(a, 4), dp(a, 4), dp(a, 4));
@@ -511,8 +555,11 @@ final class DcrTabs {
 
     private static String replaySubtitle(DcrRecorderEngine eng) {
         long av = eng.replayAvailableSec();
-        if (av < 1) return "пишется сам весь звонок · видео как на ПК";
-        return "записано " + DcrSheet.mmss(av) + " звонка" + (eng.isReplayRecording() ? " · + видео" : "");
+        long cap = eng.replayCapacitySec();
+        boolean video = DcrPrefs.replayVideo();
+        if (av < 1) return "пишется сам весь звонок, места на ~" + shortSpan(cap) + (video ? " · видео как на ПК" : "");
+        return "записано " + DcrSheet.mmss(av) + " звонка" + (cap - av < 3600 ? " · места ещё на " + shortSpan(Math.max(0, cap - av)) : "")
+                + (video && eng.isReplayRecording() ? " · + видео" : "");
     }
 
     private static void updateReplayCard(DcrRecorderEngine eng, DcrReplayTimeline tl, TextView moment,
@@ -544,7 +591,7 @@ final class DcrTabs {
 
         String label;
         boolean ready = av >= 1 || eng.isReplaySaving();
-        if (eng.isReplaySaving()) label = "Сохраняю…";
+        if (eng.isReplaySaving()) label = eng.saveProgress() > 0 ? "Сохраняю… " + Math.round(eng.saveProgress() * 100) + "%" : "Сохраняю…";
         else if (av < 1) label = "Пока нечего сохранять";
         else if (en - st >= av - 0.5) label = "Сохранить весь звонок · " + DcrSheet.mmss(Math.round(av));
         else if (ago < 1) label = "Сохранить последние " + shortSpan(en - st);
@@ -582,7 +629,7 @@ final class DcrTabs {
     static void buildVoice(DcrSheet.Frame f) {
         Activity a = f.activity;
         LinearLayout body = f.body;
-        TextView title = section(a, "Войсмод · выкл", true);
+        TextView title = section(a, "Войсмод", true);
         body.addView(title);
 
         LinearLayout grid = vbox(a);
@@ -631,23 +678,19 @@ final class DcrTabs {
         }
         for (int k = DcrVoiceFx.ORDER.length; k % 4 != 0; k++) row.addView(new View(a), weight(1));
         body.addView(grid);
-        View tuning = femaleTuning(a);
-        body.addView(tuning, lpMargins(-1, -2, 0, dp(a, 10), 0, 0));
         final int[] shown = {-1};
         f.updaters.add(() -> {
             int cur = DcrAudioHook.getVoiceFxPreset();
             if (cur == shown[0]) return;
             boolean animate = shown[0] >= 0;
             shown[0] = cur;
-            tuning.setVisibility(cur == DcrVoiceFx.PRESET_FEMALE || cur == DcrVoiceFx.PRESET_GIRL || cur == DcrVoiceFx.PRESET_LADY
-                    ? View.VISIBLE : View.GONE);
-            title.setText(cur == 0 ? "ВОЙСМОД · ВЫКЛ" : "ВОЙСМОД · " + DcrVoiceFx.presetNameRu(cur).toUpperCase(new Locale("ru")));
+            title.setText(cur == 0 ? "Войсмод" : "Войсмод · " + DcrVoiceFx.presetNameRu(cur));
             for (int i = 0; i < tiles.size(); i++) {
                 int p = DcrVoiceFx.ORDER[i];
                 boolean on = p == cur;
                 int c = FX_COLOR[p];
                 tiles.get(i).setBackground(on ? roundStroke(alpha(c, 0.16f), dp(a, 16), dp(a, 1), alpha(c, 0.5f)) : null);
-                circles.get(i).setBackground(round(on ? c : alpha(c, p == 0 ? 0.35f : 0.16f), dp(a, 21)));
+                circles.get(i).setBackground(round(alpha(c, on ? 0.45f : p == 0 ? 0.35f : 0.13f), dp(a, 21)));
                 icons.get(i).setColor(on || p == 0 ? Color.WHITE : c);
                 labels.get(i).setTextColor(on ? TEXT : FAINT);
                 if (on && animate) {
@@ -655,11 +698,15 @@ final class DcrTabs {
                     cv.setScaleX(0.8f);
                     cv.setScaleY(0.8f);
                     cv.animate().scaleX(1f).scaleY(1f).setDuration(360).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start();
+                    ring(a, (FrameLayout) cv, c);
                 }
             }
         });
         body.addView(hint(a, "Тап — включить, «Выкл» — свой голос. Слышат все в войсе, сам себя ты не слышишь. "
                 + "Живые голоса пару секунд подстраиваются под твой — говори обычным тоном."));
+        ListRow tune = listRow(a, IconView.SLIDERS, PINK, "Подогнать женский голос", "Высота и тембр под твой голос", null);
+        tappable(tune.root, v -> showTuning(a));
+        body.addView(group(a, tune.root), lpMargins(-1, -2, 0, dp(a, 12), 0, 0));
 
         body.addView(section(a, "Микрофон", false));
         DcrRecorderEngine eng = DcrRecorderEngine.get();
@@ -677,252 +724,74 @@ final class DcrTabs {
         });
         body.addView(group(a, micRow.root, gateRow.root));
         body.addView(hint(a, "Шумодав чистит только запись и откат — собеседники слышат тебя как обычно."));
+
+        body.addView(section(a, "Войс-канал", false));
+        IosSwitch joinSw = toggle(a, DcrJoinSound.enabled());
+        joinSw.setOnChange(DcrJoinSound::setEnabled);
+        body.addView(group(a, listRow(a, IconView.BELL, BLURPLE, "Звук входа и выхода", null, joinSw).root));
+        body.addView(hint(a, "Звук входа и выхода — короткий сигнал, когда кто-то заходит или выходит из твоего войса. Слышишь только ты, в запись и в звонок он не попадает."));
     }
 
-    /** «Настрой под себя» для женских голосов: выше/ниже и тембр (как в iOS). */
-    private static View femaleTuning(Activity a) {
-        LinearLayout v = vbox(a);
-        v.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
-        v.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
-        IosSlider tone = new IosSlider(a, 17), timbre = new IosSlider(a, 9);
-        TextView t1 = text(a, "", 13, TEXT, true), t2 = text(a, "", 13, TEXT, true);
+    /** Кольцо расходится от выбранного голоса. */
+    private static void ring(Context c, FrameLayout circle, int color) {
+        View r = new View(c);
+        r.setBackground(roundStroke(Color.TRANSPARENT, dp(c, 21), dp(c, 2), color));
+        circle.setClipChildren(false);
+        for (ViewGroup p = circle; p != null && !(p instanceof android.widget.ScrollView); p = p.getParent() instanceof ViewGroup ? (ViewGroup) p.getParent() : null) {
+            if (p != circle && p.getClipToOutline()) break;
+            p.setClipChildren(false);
+        }
+        circle.addView(r, new FrameLayout.LayoutParams(-1, -1));
+        r.animate().scaleX(1.45f).scaleY(1.45f).alpha(0f).setDuration(420).setInterpolator(EASE_OUT).withEndAction(() -> circle.removeView(r)).start();
+    }
+
+    /** «Женский голос»: высота и тембр, меняются прямо в войсе. */
+    static void showTuning(Activity a) {
+        DcrSheet.Frame f = new DcrSheet.Frame(a, null, "Женский голос", null);
+        IosSlider tone = new IosSlider(a, 33).tint(PINK), timbre = new IosSlider(a, 41).tint(PINK);
+        TextView t1 = DcrUi.mono(text(a, "", 13, TEXT2, true)), t2 = DcrUi.mono(text(a, "", 13, TEXT2, true));
         Runnable show = () -> {
-            int t = tone.index() - 8, m = 85 + timbre.index() * 5;
-            t1.setText("Высота: " + (t == 0 ? "обычная" : t > 0 ? "выше на " + t : "ниже на " + -t));
-            t2.setText("Тембр: " + (m == 100 ? "обычный" : m > 100 ? "тоньше +" + (m - 100) + "%" : "плотнее −" + (100 - m) + "%"));
+            float t = (tone.index() - 16) / 2f;
+            int m = timbre.index() - 15;
+            t1.setText(t == 0 ? "обычная" : String.format(Locale.US, "%+.1f полутона", t));
+            t2.setText(m == 0 ? "обычный" : String.format(Locale.US, "%+d%%", m));
         };
-        tone.setIndex(DcrPrefs.femaleTone() + 8, false);
-        timbre.setIndex((DcrPrefs.femaleTimbre() - 85) / 5, false);
+        Runnable load = () -> {
+            tone.setIndex(Math.round(DcrPrefs.femaleTone() * 2) + 16, false);
+            timbre.setIndex(DcrPrefs.femaleTimbre() - 85, false);
+            show.run();
+        };
+        load.run();
         IosSlider.OnChange ch = (i, done) -> {
             show.run();
-            DcrPrefs.setFemaleTuning(tone.index() - 8, 85 + timbre.index() * 5);
+            DcrPrefs.setFemaleTuning((tone.index() - 16) / 2f, 85 + timbre.index());
         };
         tone.setOnChange(ch);
         timbre.setOnChange(ch);
-        show.run();
-        v.addView(t1);
-        v.addView(tone, new LinearLayout.LayoutParams(-1, dp(a, 34)));
-        v.addView(t2, lpMargins(-1, -2, 0, dp(a, 4), 0, 0));
-        v.addView(timbre, new LinearLayout.LayoutParams(-1, dp(a, 34)));
-        return v;
-    }
-
-    /* ================================ вкладка «Звуки» ================================ */
-
-    static Set<String> favorites() {
-        String s = DcrPrefs.string("sp_favs", "");
-        Set<String> out = new HashSet<>();
-        for (String x : s.split("\n")) if (!x.isEmpty()) out.add(x);
-        return out;
-    }
-
-    static void setFavorite(String name, boolean on) {
-        Set<String> f = favorites();
-        if (on) f.add(name);
-        else f.remove(name);
-        DcrPrefs.putString("sp_favs", TextUtils.join("\n", f));
-    }
-
-    static String soundTitle(File f) {
-        String n = f.getName();
-        int dot = n.lastIndexOf('.');
-        return dot > 0 ? n.substring(0, dot) : n;
-    }
-
-    static void buildSounds(DcrSheet.Frame f) {
-        Activity a = f.activity;
-        LinearLayout body = f.body;
-        LinearLayout wrap = vbox(a);
-        body.addView(wrap);
-        final String[] sig = {null};
-        Runnable rebuild = () -> {
-            List<File> clips = DcrOverlay.listClips(a);
-            Set<String> favs = favorites();
-            String playing = DcrAudioHook.soundpadName();
-            StringBuilder s = new StringBuilder(String.valueOf(playing));
-            for (File c : clips) s.append('|').append(c.getName()).append(favs.contains(c.getName()));
-            if (s.toString().equals(sig[0])) return;
-            sig[0] = s.toString();
-            wrap.removeAllViews();
-            List<File> ordered = new ArrayList<>();
-            for (File c : clips) if (favs.contains(c.getName())) ordered.add(c);
-            for (File c : clips) if (!favs.contains(c.getName())) ordered.add(c);
-
-            if (playing != null) {
-                LinearLayout stop = bigButton(a, IconView.STOP, "Стоп · " + playing, RED, Color.WHITE);
-                onTap(stop, v -> {
-                    DcrAudioHook.stopSoundpad();
-                    f.runUpdaters();
-                });
-                wrap.addView(stop, gap(a, 14));
-            }
-            wrap.addView(section(a, clips.isEmpty() ? "Звуки" : "Звуки · " + clips.size(), true));
-            List<View> cells = new ArrayList<>();
-            for (File c : ordered) cells.add(soundTile(f, c, favs.contains(c.getName()), c.getName().equals(playing)));
-            cells.add(addTile(a));
-            for (int i = 0; i < cells.size(); i += 2) {
-                LinearLayout row = hbox(a);
-                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(a, 48), 1f);
-                l1.setMargins(0, 0, dp(a, 4), 0);
-                row.addView(cells.get(i), l1);
-                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(a, 48), 1f);
-                l2.setMargins(dp(a, 4), 0, 0, 0);
-                row.addView(i + 1 < cells.size() ? cells.get(i + 1) : new View(a), l2);
-                wrap.addView(row, gap(a, 8));
-            }
-            wrap.addView(hint(a, clips.isEmpty()
-                    ? "Нажми «Добавить» и выбери MP3 / WAV / M4A / OGG из «Файлов»."
-                    : "Тап — играть, тап ещё раз — стоп. Удержи звук: избранное, удалить."));
-
-            wrap.addView(section(a, "Как играет", false));
-            IosSwitch rep = toggle(a, DcrAudioHook.getSoundpadReplaceMic());
-            ListRow r1 = listRow(a, IconView.SWAP, Color.WHITE, "Заменять микрофон", "Выкл — звук поверх голоса", rep);
-            rep.setOnChange(on -> {
-                DcrAudioHook.setSoundpadReplaceMic(on);
-                DcrPrefs.saveSoundpad(on, DcrAudioHook.getSoundpadLocalMonitor());
-            });
-            IosSwitch mon = toggle(a, DcrAudioHook.getSoundpadLocalMonitor());
-            ListRow r2 = listRow(a, IconView.SPEAKER, GREEN, "Слышать самому", null, mon);
-            mon.setOnChange(on -> {
-                DcrAudioHook.setSoundpadLocalMonitor(on);
-                DcrPrefs.saveSoundpad(DcrAudioHook.getSoundpadReplaceMic(), on);
-            });
-            IosSwitch loop = toggle(a, DcrAudioHook.getSoundpadLoop());
-            ListRow r3 = listRow(a, IconView.REPEAT, PURPLE, "Повторять", "Играет по кругу, пока не нажмёшь «Стоп»", loop);
-            loop.setOnChange(on -> {
-                DcrAudioHook.setSoundpadLoop(on);
-                DcrPrefs.putBool("sp_loop", on);
-            });
-            wrap.addView(group(a, r1.root, r2.root, r3.root));
-
-            LinearLayout vol = vbox(a);
-            vol.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
-            vol.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 8));
-            TextView vt = text(a, "Громкость звуков: " + Math.round(DcrAudioHook.getSoundpadVolume() * 100) + "%", 13, TEXT, true);
-            IosSlider vs = new IosSlider(a, 10);
-            vs.setIndex(Math.round(DcrAudioHook.getSoundpadVolume() * 10) - 1, false);
-            vs.setOnChange((i, done) -> {
-                int pc = (i + 1) * 10;
-                vt.setText("Громкость звуков: " + pc + "%");
-                DcrAudioHook.setSoundpadVolume(pc / 100f);
-                if (done) DcrPrefs.saveSoundpadVolume(pc);
-            });
-            vol.addView(vt);
-            vol.addView(vs, new LinearLayout.LayoutParams(-1, dp(a, 34)));
-            wrap.addView(vol, lpMargins(-1, -2, 0, dp(a, 10), 0, 0));
-            wrap.addView(hint(a, "Громкость у всех звуков одинаковая сама. Пока играет звук, мод ставит шумоподавление Discord на паузу — "
-                    + "иначе оно вырезает музыку, — потом всё возвращается как было."));
-        };
-        DcrSheet.setSoundsChanged(() -> {
-            sig[0] = null;
-            rebuild.run();
+        f.body.addView(section(a, "Высота", true));
+        f.body.addView(tuneCard(a, t1, tone));
+        f.body.addView(hint(a, "Для «Женский», «Девушка» и «Женщина». Если звучит как мультик — опусти, если как парень — подними. Меняется сразу, прямо в войсе."));
+        f.body.addView(section(a, "Тембр", false));
+        f.body.addView(tuneCard(a, t2, timbre));
+        f.body.addView(hint(a, "Больше — голос «меньше» и звонче, меньше — взрослее и глубже. Если звучит гнусаво или по-детски, сдвинь влево."));
+        LinearLayout reset = bigButton(a, 0, "Сбросить", SURFACE, RED);
+        onTap(reset, v -> {
+            DcrPrefs.setFemaleTuning(0, 100);
+            load.run();
         });
-        rebuild.run();
-        f.updaters.add(rebuild);
-    }
-
-    private static View soundTile(DcrSheet.Frame f, File clip, boolean fav, boolean playing) {
-        Activity a = f.activity;
-        FrameLayout t = new FrameLayout(a);
-        t.setBackground(pressable(roundStroke(playing ? alpha(0xFF23A55A, 0.18f) : SURFACE, dp(a, 16),
-                dp(a, playing ? 1.5f : 1), playing ? alpha(0xFF23A55A, 0.7f) : CARD_STROKE), dp(a, 16)));
-        LinearLayout row = hbox(a);
-        row.setPadding(dp(a, 9), 0, dp(a, 16), 0);
-        int tint = playing ? 0xFF23A55A : PURPLE;
-        FrameLayout ic = new FrameLayout(a);
-        ic.setBackground(round(alpha(tint, 0.22f), dp(a, 15)));
-        ic.addView(new IconView(a, playing ? IconView.STOP : IconView.PLAY, tint),
-                new FrameLayout.LayoutParams(dp(a, 12), dp(a, 12), Gravity.CENTER));
-        row.addView(ic, lp(dp(a, 30), dp(a, 30)));
-        if (playing) {
-            ValueAnimator beat = ValueAnimator.ofFloat(0.9f, 1.1f);
-            beat.setDuration(500);
-            beat.setRepeatMode(ValueAnimator.REVERSE);
-            beat.setRepeatCount(ValueAnimator.INFINITE);
-            beat.addUpdateListener(x -> {
-                float s = (Float) x.getAnimatedValue();
-                ic.setScaleX(s);
-                ic.setScaleY(s);
-            });
-            ic.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override public void onViewAttachedToWindow(View v) { beat.start(); }
-                @Override public void onViewDetachedFromWindow(View v) { beat.cancel(); }
-            });
-        }
-        TextView l = text(a, soundTitle(clip), 14, TEXT, true);
-        l.setSingleLine(true);
-        l.setEllipsize(TextUtils.TruncateAt.END);
-        l.setPadding(dp(a, 9), 0, 0, 0);
-        row.addView(l, weight(1));
-        t.addView(row, new FrameLayout.LayoutParams(-1, -1));
-        if (fav) {
-            IconView star = new IconView(a, IconView.STAR, YELLOW);
-            FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(a, 10), dp(a, 10), Gravity.TOP | Gravity.END);
-            sp.setMargins(0, dp(a, 6), dp(a, 7), 0);
-            t.addView(star, sp);
-        }
-        onTap(t, v -> {
-            if (clip.getName().equals(DcrAudioHook.soundpadName())) {
-                DcrAudioHook.stopSoundpad();
-                f.runUpdaters();
-                return;
-            }
-            new Thread(() -> {
-                try {
-                    DcrAudioHook.playSoundpadFile(clip);
-                    DcrSheet.main.post(f::runUpdaters);
-                } catch (Throwable e) {
-                    DcrLog.e("soundpad", e);
-                    DcrSheet.main.post(() -> DcrSheet.message(a, "Звук не включился",
-                            e.getMessage() != null ? e.getMessage() : "Неподдерживаемый формат"));
-                }
-            }, "dcr-soundpad").start();
-        });
-        t.setOnLongClickListener(v -> {
-            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            soundMenu(a, clip);
-            return true;
-        });
-        return t;
-    }
-
-    private static View addTile(Activity a) {
-        LinearLayout t = hbox(a);
-        t.setGravity(Gravity.CENTER);
-        t.setBackground(pressable(roundStroke(alpha(PURPLE, 0.10f), dp(a, 16), dp(a, 1), alpha(PURPLE, 0.4f)), dp(a, 16)));
-        t.addView(new IconView(a, IconView.PLUS, PURPLE), lpMargins(dp(a, 14), dp(a, 14), 0, 0, dp(a, 6), 0));
-        t.addView(text(a, "Добавить", 14, PURPLE, true));
-        onTap(t, v -> DcrOverlay.pickAudio(a));
-        return t;
-    }
-
-    private static void soundMenu(Activity a, File clip) {
-        boolean fav = favorites().contains(clip.getName());
-        DcrSheet.Frame f = new DcrSheet.Frame(a, null, soundTitle(clip),
-                String.format(Locale.US, "%.1f МБ", clip.length() / (1024.0 * 1024.0)));
-        ListRow play = listRow(a, IconView.PLAY, PURPLE, "Играть", null, null);
-        tappable(play.root, v -> f.closeThen(() -> new Thread(() -> {
-            try {
-                DcrAudioHook.playSoundpadFile(clip);
-            } catch (Throwable e) {
-                DcrLog.e("soundpad", e);
-            }
-        }, "dcr-soundpad").start()));
-        ListRow star = listRow(a, IconView.STAR, YELLOW, fav ? "Убрать из избранного" : "В избранное (наверх)", null, null);
-        tappable(star.root, v -> f.closeThen(() -> {
-            setFavorite(clip.getName(), !fav);
-            DcrSheet.onSoundsChanged();
-        }));
-        ListRow del = listRow(a, IconView.TRASH, RED, "Удалить", null, null);
-        del.title.setTextColor(RED);
-        tappable(del.root, v -> f.closeThen(() -> DcrSheet.confirm(a, "Удалить звук?", clip.getName(), "Удалить", () -> {
-            //noinspection ResultOfMethodCallIgnored
-            clip.delete();
-            setFavorite(clip.getName(), false);
-            DcrSheet.onSoundsChanged();
-        })));
-        f.body.addView(group(a, play.root, star.root, del.root));
+        f.body.addView(reset, lpMargins(-1, -2, 0, dp(a, 18), 0, 0));
+        f.body.addView(hint(a, "Совет: говори чуть мягче и тише обычного и не дави басом — эффект поднимает голос, а манеру речи ты задаёшь сам."));
         f.show();
+    }
+
+    private static View tuneCard(Activity a, TextView value, IosSlider s) {
+        LinearLayout v = vbox(a);
+        v.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
+        v.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 6));
+        value.setGravity(Gravity.CENTER);
+        v.addView(value, new LinearLayout.LayoutParams(-1, -2));
+        v.addView(s, new LinearLayout.LayoutParams(-1, dp(a, 40)));
+        return v;
     }
 
     /* ================================ вкладка «Ещё» ================================ */
@@ -964,7 +833,14 @@ final class DcrTabs {
         netSw.setOnChange(DcrNet::setEnabled);
         ListRow diag = listRow(a, IconView.PULSE, GRAY, "Диагностика", null, null);
         tappable(diag.root, v -> DcrScreens.showDiagnostics(a));
-        body.addView(group(a, log.root, hid.root, hidList.root, logOn.root, keep.root, net.root, diag.root));
+        IosSwitch banSw = toggle(a, DcrGateway.deleteBanners());
+        ListRow ban = listRow(a, IconView.BELL, RED, "Сразу показывать удалённые", "Плашка сверху: кто, что и где удалил", banSw);
+        banSw.setOnChange(DcrGateway::setDeleteBanners);
+        IosSwitch medSw = toggle(a, DcrMediaKeep.enabled());
+        ListRow med = listRow(a, IconView.PHOTO, SKY, "Сохранять фото и голосовые",
+                "Скачиваются сразу (до 8 МБ): из ЛС всегда, с серверов по Wi‑Fi", medSw);
+        medSw.setOnChange(DcrMediaKeep::setEnabled);
+        body.addView(group(a, log.root, hid.root, hidList.root, logOn.root, ban.root, med.root, keep.root, net.root, diag.root));
         TextView gw = hint(a, DcrGateway.statusText());
         body.addView(gw);
         Runnable counts = () -> {
@@ -978,8 +854,11 @@ final class DcrTabs {
 
         body.addView(section(a, "Запись", false));
         IosSwitch repSw = toggle(a, DcrPrefs.replayEnabled());
-        ListRow rep = listRow(a, IconView.HISTORY, YELLOW, "Откат до 45 мин",
-                "Звонок пишется на диск, сохраняешь сколько нужно", repSw);
+        ListRow rep = listRow(a, IconView.HISTORY, YELLOW, "Откат звонка",
+                "Весь звонок пишется сам, сохраняешь любой кусок", repSw);
+        IosSwitch vidSw = toggle(a, DcrPrefs.replayVideo());
+        ListRow vid = listRow(a, IconView.USERS_CARD, PURPLE, "Откат с видео", "Как на ПК: все демки, участники, кто говорит", vidSw);
+        vidSw.setOnChange(on -> DcrPrefs.putBool("replay_video", on));
         repSw.setOnChange(DcrPrefs::setReplayEnabled);
         ListRow wav = listRow(a, IconView.WAVE, GREEN, "Записать только звук", "WAV без сжатия: все участники + ты", null);
         tappable(wav.root, v -> {
@@ -1008,7 +887,7 @@ final class DcrTabs {
         ListRow clr = listRow(a, IconView.TRASH, RED, "Очистить откат", "Удалить накопленные минуты звонка", null);
         tappable(clr.root, v -> DcrSheet.confirm(a, "Очистить откат?", "Накопленные минуты будут удалены",
                 "Очистить", () -> eng.clearReplay(() -> DcrSheet.toast(a, "Откат очищен"))));
-        body.addView(group(a, rep.root, wav.root, clr.root));
+        body.addView(group(a, rep.root, vid.root, wav.root, clr.root));
 
         String ver = "?";
         try {

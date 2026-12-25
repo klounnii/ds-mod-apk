@@ -219,6 +219,85 @@ public class DcrAudioQualityTest {
         assertEquals("", bad.toString());
     }
 
+    /** Голос с настоящими голосовыми импульсами: тон f0 плавает, гласные сменяются; tract — длина тракта (форманты). */
+    private static float[] glottal(double f0, double tract, int sec) {
+        double[][] vowels = {{750, 1250, 2600, 3500}, {400, 2000, 2600, 3500}, {300, 2250, 3000, 3600}, {450, 850, 2500, 3400}};
+        double[] bw = {80, 100, 140, 200}, gain = {1, 0.7, 0.45, 0.3};
+        double[][] st = new double[4][2];
+        float[] x = new float[48000 * sec];
+        Random r = new Random(5);
+        double ph = 0, pg = 0, jit = 0, sum = 0;
+        for (int i = 0; i < x.length; i++) {
+            double t = i / 48000.0;
+            ph += f0 * Math.pow(2, 0.25 * Math.sin(3.8 * t)) / 48000 * (1 + jit);
+            if (ph >= 1) {
+                ph -= 1;
+                jit = 0.008 * r.nextGaussian();
+            }
+            double g = ph < 0.4 ? 0.5 * (1 - Math.cos(Math.PI * ph / 0.4)) : ph < 0.56 ? Math.cos(Math.PI / 2 * (ph - 0.4) / 0.16) : 0;
+            double e = g - pg, y = 0, seg = t * 2.2, m = Math.min(1, Math.max(0, (seg % 1 - 0.6) / 0.3));
+            pg = g;
+            double[] a = vowels[(int) seg % 4], b = vowels[((int) seg + 1) % 4];
+            for (int k = 0; k < 4; k++) {
+                double q = Math.exp(-Math.PI * bw[k] * tract / 48000);
+                double c = 2 * q * Math.cos(2 * Math.PI * (a[k] * (1 - m) + b[k] * m) * tract / 48000);
+                double v = (1 - c + q * q) * gain[k] * e + c * st[k][0] - q * q * st[k][1];
+                st[k][1] = st[k][0];
+                st[k][0] = v;
+                y += k % 2 == 0 ? v : -v;
+            }
+            x[i] = (float) y;
+            sum += y * y;
+        }
+        float k = (float) (0.12 / Math.sqrt(sum / x.length));
+        for (int i = 0; i < x.length; i++) x[i] *= k;
+        return x;
+    }
+
+    /** Энергия (дБ) в 24 полосах слуха 150–5500 Гц (алгоритм Гёрцеля по сетке частот). */
+    private static double[] bands(float[] x, int at) {
+        final int n = 2048, per = 6;
+        double[] out = new double[24];
+        double lo = Math.log10(1 + 150 / 700.0), hi = Math.log10(1 + 5500 / 700.0);
+        for (int j = 0; j < 24 * per; j++) {
+            double f = 700 * (Math.pow(10, lo + (hi - lo) * (j + 0.5) / (24 * per)) - 1), c = 2 * Math.cos(2 * Math.PI * f / 48000), s1 = 0, s2 = 0;
+            for (int i = 0; i < n; i++) {
+                double s = x[at + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)) + c * s1 - s2;
+                s2 = s1;
+                s1 = s;
+            }
+            out[j / per] += s1 * s1 + s2 * s2 - c * s1 * s2;
+        }
+        for (int j = 0; j < 24; j++) out[j] = 10 * Math.log10(out[j] + 1e-6);
+        return out;
+    }
+
+    /** Сдвинутый голос сравниваем с «настоящим» голосом нужного тона и тракта: чем меньше разница, тем живее. */
+    @Test
+    public void shiftedVoiceSoundsLikeARealOne() {
+        double[][] cases = {{1.5, 1.13, 2.8}, {0.75, 0.90, 1.9}};
+        for (double[] cs : cases) {
+            float[] x = glottal(120, 1, 3), ref = glottal(120 * cs[0], cs[1], 3), y = new float[x.length];
+            DcrVoiceFx.Psola p = new DcrVoiceFx.Psola();
+            p.reset(48000);
+            for (int i = 0; i < x.length; i++) {
+                float v = p.step(48000, x[i], (float) cs[0], (float) cs[1]);
+                if (i >= p.delay) y[i - p.delay] = v;
+            }
+            double sum = 0;
+            int frames = 0;
+            for (int at = 24000; at + 2048 < x.length - 4800; at += 2400, frames++) {
+                double[] a = bands(y, at), b = bands(ref, at);
+                double m = 0, d = 0;
+                for (int j = 0; j < 24; j++) m += (a[j] - b[j]) / 24;
+                for (int j = 0; j < 24; j++) d += (a[j] - b[j] - m) * (a[j] - b[j] - m) / 24;
+                sum += Math.sqrt(d);
+            }
+            System.out.printf("тон x%.2f: отличие от настоящего голоса %.2f дБ%n", cs[0], sum / frames);
+            assertTrue("x" + cs[0] + ": " + sum / frames, sum / frames < cs[2]);
+        }
+    }
+
     @Test
     public void whisperHasNoPitch() {
         float[] x = speech(120, 4);

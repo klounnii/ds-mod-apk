@@ -31,7 +31,9 @@ final class DcrVoiceWindow {
     private static Context app;
     private static View root;
     private static WindowManager.LayoutParams lp;
-    private static TextView title, remote, me, replay;
+    private static View picture;
+    private static final DcrCallCanvas canvas = new DcrCallCanvas();
+    private static TextView replay;
     private static boolean hiddenForThisCall;
     private static boolean wasInCall;
 
@@ -54,7 +56,7 @@ final class DcrVoiceWindow {
                 } catch (Throwable t) {
                     DcrLog.e("voice window", t);
                 }
-                main.postDelayed(this, 700);
+                main.postDelayed(this, root != null ? 200 : 700);
             }
         });
     }
@@ -74,54 +76,52 @@ final class DcrVoiceWindow {
 
     private static View headView;
 
-    /** Содержимое окна (отдельно — для превью-скриншотов). */
+    /** Содержимое окна (отдельно — для превью-скриншотов): канал, аватарки, кто говорит — как на iPhone. */
     static FrameLayout buildView(Context c) {
         FrameLayout outer = new FrameLayout(c);
         int sh = dp(c, 12);
         outer.setPadding(sh, sh, sh, sh);
         outer.setClipToPadding(false);
         LinearLayout box = vbox(c);
-        box.setBackground(roundStroke(0xF2141517, dp(c, 22), dp(c, 1), 0xFF2B2D31));
-        box.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 14));
+        box.setBackground(roundStroke(0xF5000000, dp(c, 22), dp(c, 1), 0x1FFFFFFF));
+        box.setClipToOutline(true);
         box.setElevation(dp(c, 10));
-        outer.addView(box, new FrameLayout.LayoutParams(dp(c, 232), -2));
+        outer.addView(box, new FrameLayout.LayoutParams(dp(c, 264), -2));
 
-        LinearLayout head = hbox(c);
+        FrameLayout head = new FrameLayout(c);
+        picture = new View(c) {
+            @Override
+            protected void onDraw(android.graphics.Canvas cv) { canvas.drawWindow(cv, getWidth(), getHeight()); }
+        };
+        head.addView(picture, new FrameLayout.LayoutParams(-1, dp(c, 172)));
         headView = head;
-        title = text(c, "", 15, TEXT, true);
-        head.addView(title, weight(1));
         FrameLayout close = new FrameLayout(c);
-        close.setBackground(round(0xFF2B2D31, dp(c, 13)));
-        close.addView(new IconView(c, IconView.CLOSE, 0xFFB5BAC1),
-                new FrameLayout.LayoutParams(dp(c, 10), dp(c, 10), Gravity.CENTER));
+        close.setBackground(round(0x24FFFFFF, dp(c, 12)));
+        close.addView(new IconView(c, IconView.CLOSE, TEXT2), new FrameLayout.LayoutParams(dp(c, 10), dp(c, 10), Gravity.CENTER));
         onTap(close, v -> {
             hiddenForThisCall = true;
             hide();
         });
-        head.addView(close, lp(dp(c, 26), dp(c, 26)));
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(dp(c, 24), dp(c, 24), Gravity.TOP | Gravity.END);
+        cl.setMargins(0, dp(c, 5), dp(c, 8), 0);
+        head.addView(close, cl);
         box.addView(head);
 
-        remote = text(c, "", 13, TEXT2, false);
-        me = text(c, "", 13, TEXT2, false);
-        box.addView(remote, lpMargins(-1, -2, 0, dp(c, 10), 0, 0));
-        box.addView(me, lpMargins(-1, -2, 0, dp(c, 6), 0, 0));
-        replay = text(c, "", 12, TEXT3, false);
-        box.addView(replay, lpMargins(-1, -2, 0, dp(c, 8), 0, 0));
+        replay = DcrUi.mono(text(c, "", 12, TEXT2, true));
+        replay.setGravity(Gravity.CENTER);
+        box.addView(replay, lpMargins(-1, -2, dp(c, 12), dp(c, 4), dp(c, 12), 0));
 
         LinearLayout btns = hbox(c);
-        LinearLayout save = bigButton(c, IconView.DOWNLOAD, "Откат", YELLOW, Color.BLACK);
-        save.setMinimumHeight(dp(c, 40));
-        save.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
-        LinearLayout open = bigButton(c, IconView.BACK, "Discord", BLURPLE, Color.WHITE);
-        open.setMinimumHeight(dp(c, 40));
-        open.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
-        LinearLayout.LayoutParams l1 = weight(1);
-        l1.setMargins(0, 0, dp(c, 4), 0);
-        LinearLayout.LayoutParams l2 = weight(1);
-        l2.setMargins(dp(c, 4), 0, 0, 0);
-        btns.addView(save, l1);
-        btns.addView(open, l2);
-        box.addView(btns, lpMargins(-1, -2, 0, dp(c, 12), 0, 0));
+        LinearLayout save = bigButton(c, IconView.HISTORY, "Откат", DcrTabs.alpha(YELLOW, 0.18f), 0xFFF3BE5E);
+        LinearLayout open = bigButton(c, IconView.BACK, "Discord", SEL, Color.WHITE);
+        for (LinearLayout b : new LinearLayout[]{save, open}) {
+            b.setMinimumHeight(dp(c, 38));
+            b.setPadding(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
+            LinearLayout.LayoutParams l = weight(1);
+            l.setMargins(b == save ? 0 : dp(c, 4), 0, b == save ? dp(c, 4) : 0, 0);
+            btns.addView(b, l);
+        }
+        box.addView(btns, lpMargins(-1, -2, dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 12)));
 
         onTap(save, v -> {
             DcrRecorderEngine eng = DcrRecorderEngine.get();
@@ -130,7 +130,7 @@ final class DcrVoiceWindow {
                 return;
             }
             Toast.makeText(c, "Сохраняю откат…", Toast.LENGTH_SHORT).show();
-            eng.saveReplay((item, err) -> Toast.makeText(c,
+            eng.saveReplay(DcrPrefs.replayLengthSec(), 0, (item, err) -> Toast.makeText(c,
                     err != null ? err : "Сохранено: Загрузки/" + DcrRecordingStore.FOLDER + "/" + item.name,
                     Toast.LENGTH_LONG).show());
         });
@@ -196,18 +196,10 @@ final class DcrVoiceWindow {
 
     static void update() {
         DcrRecorderEngine eng = DcrRecorderEngine.get();
-        setStatus(title, "В войсе · " + DcrSheet.mmss(eng.callSeconds()), GREEN);
-        boolean rs = DcrAudioHook.isRemoteSpeaking();
-        boolean ms = DcrAudioHook.isMicSpeaking();
-        setStatus(remote, "Собеседники — " + (rs ? "говорят" : "тишина"), rs ? GREEN : TEXT3);
-        setStatus(me, "Ты — " + (ms ? "говоришь" : "молчишь"), ms ? GREEN : TEXT3);
-        if (eng.isRecording()) {
-            setStatus(replay, "Запись · " + DcrSheet.mmss(eng.elapsedSeconds()), RED);
-        } else if (eng.isReplayRecording()) {
-            replay.setText("Откат: " + DcrSheet.mmss(eng.replayAvailableSec()) + " из " + DcrPrefs.replayMinutes() + " мин");
-        } else {
-            replay.setText("Откат выключен");
-        }
+        picture.invalidate();
+        replay.setText(eng.isRecording() ? "● Запись " + DcrSheet.mmss(eng.elapsedSeconds())
+                : eng.isReplayRecording() ? "Откат: " + DcrSheet.mmss(eng.replayAvailableSec()) : "В войсе " + DcrSheet.mmss(eng.callSeconds()));
+        replay.setTextColor(eng.isRecording() ? RED : TEXT2);
     }
 
     private static void hide() {

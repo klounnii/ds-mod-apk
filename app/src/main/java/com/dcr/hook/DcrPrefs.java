@@ -15,11 +15,11 @@ final class DcrPrefs {
     private DcrPrefs() {}
 
     /** Подстройка женских голосов: сдвиг тона в полутонах и тембр в процентах от обычного. */
-    static int femaleTone() { return getInt("fem_tone", 0); }
+    static float femaleTone() { return getInt("fem_tone2", getInt("fem_tone", 0) * 2) / 2f; }
     static int femaleTimbre() { return getInt("fem_timbre", 100); }
 
-    static void setFemaleTuning(int tone, int timbre) {
-        sp.edit().putInt("fem_tone", tone).putInt("fem_timbre", timbre).apply();
+    static void setFemaleTuning(float tone, int timbre) {
+        sp.edit().putInt("fem_tone2", Math.round(tone * 2)).putInt("fem_timbre", timbre).apply();
         applyFemaleTuning();
     }
 
@@ -35,7 +35,7 @@ final class DcrPrefs {
         DcrAudioHook.setVoiceFxPreset(getInt("fx_preset", 0));
         DcrAudioHook.setSoundpadReplaceMic(getBool("sp_replace", false));
         DcrAudioHook.setSoundpadLocalMonitor(getBool("sp_monitor", true));
-        DcrAudioHook.setSoundpadLoop(getBool("sp_loop", false));
+        DcrAudioHook.setSoundpadInRecording(getBool("sp_in_record", true));
         DcrAudioHook.setSoundpadVolume(getInt("sp_volume", 100) / 100f);
         applyFemaleTuning();
     }
@@ -66,11 +66,8 @@ final class DcrPrefs {
     static boolean replayEnabled() { return getBool("replay_enabled", true); }
     static void setReplayEnabled(boolean v) { put("replay_enabled", v); }
 
-    static int replayMinutes() {
-        int m = getInt("replay_minutes", 45);
-        return m >= 1 && m <= 45 ? m : 45;
-    }
-    static void setReplayMinutes(int v) { put("replay_minutes", v); }
+    /** «Откат с видео»: выкл — сохраняется только звук (m4a), меньше нагрузка на телефон. */
+    static boolean replayVideo() { return getBool("replay_video", true); }
 
     /* Длина сохраняемого кусочка в секундах (0 — весь звонок). Чипсы как на iOS. */
     static final int[] REPLAY_LENGTHS = {30, 60, 300, 600, 900, 1800, 0};

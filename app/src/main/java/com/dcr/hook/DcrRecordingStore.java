@@ -49,7 +49,8 @@ final class DcrRecordingStore {
     }
 
     static String mimeFor(String name) {
-        return name.toLowerCase().endsWith(".mp4") ? "video/mp4" : "audio/wav";
+        String n = name.toLowerCase();
+        return n.endsWith(".mp4") ? "video/mp4" : n.endsWith(".m4a") ? "audio/mp4" : "audio/wav";
     }
 
     /** Папка для временных файлов записи (внутри приложения). */
@@ -147,7 +148,7 @@ final class DcrRecordingStore {
 
     private static boolean isRecordingName(String name) {
         String n = name.toLowerCase();
-        return n.endsWith(".wav") || n.endsWith(".mp4");
+        return n.endsWith(".wav") || n.endsWith(".mp4") || n.endsWith(".m4a");
     }
 
     static List<Item> list(Context ctx, String activeFileName) {
@@ -192,6 +193,70 @@ final class DcrRecordingStore {
             if (!f.isFile() || !isRecordingName(f.getName())) continue;
             if (skipName != null && skipName.equals(f.getName())) continue;
             items.add(fromFile(f));
+        }
+    }
+
+    /** Что это за запись: replay / call / voice — помнится и после переименования. */
+    static String kind(Item it) {
+        String k = DcrPrefs.string("kind:" + it.name, "");
+        if (!k.isEmpty()) return k;
+        return it.name.startsWith("Replay") ? "replay" : it.name.toLowerCase().endsWith(".mp4") ? "call" : "voice";
+    }
+
+    static void keepKind(String name, String kind) { DcrPrefs.putString("kind:" + name, kind); }
+
+    /** Новое имя (без расширения). Возвращает false, если не вышло. */
+    static boolean rename(Context ctx, Item item, String raw) {
+        String base = raw == null ? "" : raw.trim().replaceAll("[\\\\/:*?\"<>|\n]", "-");
+        if (base.isEmpty()) return false;
+        int dot = item.name.lastIndexOf('.');
+        String name = base + (dot > 0 ? item.name.substring(dot) : ""), kind = kind(item);
+        try {
+            if (item.uri != null) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                if (ctx.getContentResolver().update(item.uri, v, null, null) <= 0) return false;
+                try (Cursor c = ctx.getContentResolver().query(item.uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+                }
+            } else {
+                File dst = new File(item.file.getParentFile(), name);
+                if (dst.exists() || !item.file.renameTo(dst)) return false;
+                item.file = dst;
+            }
+            item.name = name;
+            keepKind(name, kind);
+            return true;
+        } catch (Throwable t) {
+            DcrLog.e("rename", t);
+            return false;
+        }
+    }
+
+    /** Файл записи на диске: свой или временная копия (для просмотра и обрезки). */
+    static File local(Context ctx, Item item) throws Exception {
+        if (item.file != null) return item.file;
+        File f = new File(ctx.getCacheDir(), "dcr_view_" + Math.abs(item.uri.hashCode()) + item.name.substring(Math.max(0, item.name.lastIndexOf('.'))));
+        if (f.length() == item.size && item.size > 0) return f;
+        try (InputStream in = ctx.getContentResolver().openInputStream(item.uri); OutputStream out = new FileOutputStream(f)) {
+            if (in == null) throw new java.io.IOException("нет файла");
+            copy(in, out);
+        }
+        return f;
+    }
+
+    /** Длительность, мс (0 — неизвестно). */
+    static long durationMs(Context ctx, Item item) {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            if (item.uri != null) r.setDataSource(ctx, item.uri);
+            else r.setDataSource(item.file.getAbsolutePath());
+            String d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            return d == null ? 0 : Long.parseLong(d);
+        } catch (Throwable t) {
+            return 0;
+        } finally {
+            try { r.release(); } catch (Throwable ignored) { }
         }
     }
 

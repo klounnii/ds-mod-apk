@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.animation.ValueAnimator;
 import android.view.MotionEvent;
 import android.view.animation.PathInterpolator;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -29,20 +30,23 @@ import android.widget.TextView;
 final class DcrUi {
     private DcrUi() {}
 
-    static final int BG = 0xFF111214;
-    static final int CARD = 0xFF1A1B1E;
-    static final int CARD_STROKE = 0xFF26272B;
-    static final int SEGMENT = 0xFF1E1F22;
-    static final int CHIP = 0xFF232428;
-    static final int TEXT = 0xFFF2F3F5;
-    static final int TEXT2 = 0xFF949BA4;
-    static final int TEXT3 = 0xFF6D727A;
-    static final int GREEN = 0xFF3BA55D;
-    static final int YELLOW = 0xFFF0B232;
-    static final int YELLOW_DIM = 0xFF5C4A1F;
-    static final int RED = 0xFFED4245;
+    /* Палитра iOS-версии (DCROverlayUI.m): почти чёрный графит, без «белых плит». */
+    static final int BG = 0xFF08080A;
+    static final int CARD = 0xF50D0D10;
+    static final int SURFACE = 0xFF121215;
+    static final int CARD_STROKE = 0x0FFFFFFF;
+    static final int SEGMENT = 0xFF1E1E23;
+    static final int CHIP = 0xFF1E1E23;
+    static final int SEL = 0xFF34343D;
+    static final int TEXT = 0xFFEDEDF0;
+    static final int TEXT2 = 0xFFA6A8B0;
+    static final int TEXT3 = 0xFF7C7F89;
+    static final int GREEN = 0xFF30A46C;
+    static final int YELLOW = 0xFFE2A336;
+    static final int RED = 0xFFE5484D;
+    static final int PURPLE = 0xFF8E7CF0;
     static final int BLURPLE = 0xFF5865F2;
-    static final int FOLDER_BG = 0xFF3B2F14;
+    static final int FOLDER_BG = 0xFF2C2414;
 
     static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
@@ -136,7 +140,7 @@ final class DcrUi {
     /** Карточка: скруглённый прямоугольник чуть светлее фона шторки. */
     static LinearLayout card(Context c) {
         LinearLayout l = vbox(c);
-        l.setBackground(roundStroke(CARD, dp(c, 20), dp(c, 1), CARD_STROKE));
+        l.setBackground(roundStroke(SURFACE, dp(c, 20), dp(c, 1), CARD_STROKE));
         int p = dp(c, 14);
         l.setPadding(p, p, p, p);
         return l;
@@ -216,7 +220,7 @@ final class DcrUi {
     static final class IosSwitch extends View {
         interface OnChange { void changed(boolean on); }
 
-        static final int ON = 0xFF30D158;
+        static final int ON = GREEN;
         static final int OFF = 0xFF39393D;
         private boolean checked;
         private float pos;
@@ -330,6 +334,11 @@ final class DcrUi {
 
         void setOnChange(OnChange l) { listener = l; }
 
+        IosSlider tint(int color) {
+            fillColor = color;
+            return this;
+        }
+
         int index() { return index; }
 
         void setIndex(int i, boolean animate) {
@@ -417,19 +426,46 @@ final class DcrUi {
         return t;
     }
 
-    /** Чип статуса «● Хук». */
+    /** Чип статуса как в iOS: высота 24, точка 7, подпись 12. */
     static TextView statusChip(Context c, String label, int dotColor) {
-        TextView t = text(c, "", 13, TEXT, true);
-        t.setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));
-        t.setBackground(round(CHIP, dp(c, 16)));
+        TextView t = text(c, "", 12, TEXT2, true);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setSingleLine(true);
+        t.setPadding(dp(c, 9), 0, dp(c, 10), 0);
+        t.setMinHeight(dp(c, 24));
+        t.setBackground(round(0x0FFFFFFF, dp(c, 12)));
         setStatus(t, label, dotColor);
         return t;
     }
 
+    /** Цветная точка + подпись; точку рисуем сами, чтобы она не зависела от шрифта. */
     static void setStatus(TextView chip, String label, int dotColor) {
-        android.text.SpannableString ss = new android.text.SpannableString("● " + label);
-        ss.setSpan(new android.text.style.ForegroundColorSpan(dotColor), 0, 1, 0);
-        chip.setText(ss);
+        String key = label + dotColor;
+        if (key.equals(chip.getTag())) return;
+        chip.setTag(key);
+        Context c = chip.getContext();
+        GradientDrawable d = round(dotColor, dp(c, 4));
+        d.setBounds(0, 0, dp(c, 7), dp(c, 7));
+        chip.setCompoundDrawables(d, null, null, null);
+        chip.setCompoundDrawablePadding(dp(c, 6));
+        chip.setText(label);
+    }
+
+    /** Самое жирное начертание для заголовков (heavy на iOS). */
+    static Typeface heavy() {
+        return Build.VERSION.SDK_INT >= 28 ? Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 800, false)
+                : Typeface.create("sans-serif", Typeface.BOLD);
+    }
+
+    static Typeface semibold() {
+        return Build.VERSION.SDK_INT >= 28 ? Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 600, false)
+                : Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    }
+
+    /** Цифры одной ширины — таймер не «прыгает». */
+    static TextView mono(TextView t) {
+        t.setFontFeatureSettings("tnum");
+        return t;
     }
 
     /** Большая кнопка на всю ширину. */
@@ -492,17 +528,42 @@ final class DcrUi {
                 STAR = 23, PERSON = 24, FLAME = 25, HARE = 26, CPU = 27, ANTENNA = 28, WAVEPATH = 29, SPEAKER = 30,
                 SPARKLES = 31, FACE = 32, MOON = 33, PHONE = 34, DROP = 35, COLUMNS = 36, MASKS = 37, GAMEPAD = 38,
                 EYE = 39, TRAY = 40, BUBBLE = 41, PULSE = 42, DESKTOP = 43, EYE_SLASH = 44, SWAP = 45, REPEAT = 46,
-                MIC_OFF = 47, DEAF = 48, LIVE = 49, GLOBE = 50, MOBILE = 51, GATE = 52;
+                MIC_OFF = 47, DEAF = 48, LIVE = 49, GLOBE = 50, MOBILE = 51, GATE = 52,
+                TV = 53, CHART = 54, PENCIL = 55, LIST = 56, SLIDERS = 57, PEOPLE = 58, PHOTO = 59, BELL = 60,
+                DOT = 61, CUT = 62, USERS_CARD = 63, SEARCH = 64;
+
+        private final Glyph glyph;
+
+        IconView(Context c, int icon, int color) {
+            super(c);
+            glyph = new Glyph(icon, color);
+        }
+
+        void setColor(int c) {
+            if (c != glyph.color) {
+                glyph.color = c;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            glyph.draw(cv, getWidth(), getHeight());
+        }
+    }
+
+    /** Сам рисунок значка — отдельно от View, чтобы рисовать и в кадр записи. */
+    static final class Glyph {
+        private static final int LOGO = IconView.LOGO, TARGET = IconView.TARGET, WAVE = IconView.WAVE, NOTE = IconView.NOTE, MORE = IconView.MORE, RECORD = IconView.RECORD, WINDOW = IconView.WINDOW, HISTORY = IconView.HISTORY, FOLDER = IconView.FOLDER, CLOSE = IconView.CLOSE, CHEVRON = IconView.CHEVRON, DOWNLOAD = IconView.DOWNLOAD, PLAY = IconView.PLAY, STOP = IconView.STOP, PLUS = IconView.PLUS, MIC = IconView.MIC, TRASH = IconView.TRASH, SHARE = IconView.SHARE, VIDEO = IconView.VIDEO, CHECK = IconView.CHECK, LOGS = IconView.LOGS, BACK = IconView.BACK, STAR = IconView.STAR, PERSON = IconView.PERSON, FLAME = IconView.FLAME, HARE = IconView.HARE, CPU = IconView.CPU, ANTENNA = IconView.ANTENNA, WAVEPATH = IconView.WAVEPATH, SPEAKER = IconView.SPEAKER, SPARKLES = IconView.SPARKLES, FACE = IconView.FACE, MOON = IconView.MOON, PHONE = IconView.PHONE, DROP = IconView.DROP, COLUMNS = IconView.COLUMNS, MASKS = IconView.MASKS, GAMEPAD = IconView.GAMEPAD, EYE = IconView.EYE, TRAY = IconView.TRAY, BUBBLE = IconView.BUBBLE, PULSE = IconView.PULSE, DESKTOP = IconView.DESKTOP, EYE_SLASH = IconView.EYE_SLASH, SWAP = IconView.SWAP, REPEAT = IconView.REPEAT, MIC_OFF = IconView.MIC_OFF, DEAF = IconView.DEAF, LIVE = IconView.LIVE, GLOBE = IconView.GLOBE, MOBILE = IconView.MOBILE, GATE = IconView.GATE, TV = IconView.TV, CHART = IconView.CHART, PENCIL = IconView.PENCIL, LIST = IconView.LIST, SLIDERS = IconView.SLIDERS, PEOPLE = IconView.PEOPLE, PHOTO = IconView.PHOTO, BELL = IconView.BELL, DOT = IconView.DOT, CUT = IconView.CUT, USERS_CARD = IconView.USERS_CARD, SEARCH = IconView.SEARCH;
 
         private final int icon;
-        private int color;
+        int color;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private final RectF r = new RectF();
 
-        IconView(Context c, int icon, int color) {
-            super(c);
+        Glyph(int icon, int color) {
             this.icon = icon;
             this.color = color;
             fill.setStyle(Paint.Style.FILL);
@@ -511,17 +572,7 @@ final class DcrUi {
             stroke.setStrokeJoin(Paint.Join.ROUND);
         }
 
-        void setColor(int c) {
-            if (c != color) {
-                color = c;
-                invalidate();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas cv) {
-            float w = getWidth();
-            float h = getHeight();
+        void draw(Canvas cv, float w, float h) {
             float s = Math.min(w, h);
             cv.save();
             cv.translate((w - s) / 2f, (h - s) / 2f);
@@ -1066,6 +1117,132 @@ final class DcrUi {
                         cv.drawLine(x, s * (0.42f - hs[i] / 2.6f), x, s * (0.42f + hs[i] / 2.6f), stroke);
                     }
                     cv.drawLine(s * 0.6f, s * 0.84f, s * 0.94f, s * 0.84f, stroke);
+                    break;
+                }
+                case TV: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    r.set(s * 0.06f, s * 0.16f, s * 0.94f, s * 0.74f);
+                    cv.drawRoundRect(r, s * 0.1f, s * 0.1f, stroke);
+                    cv.drawLine(s * 0.32f, s * 0.89f, s * 0.68f, s * 0.89f, stroke);
+                    path.moveTo(s * 0.42f, s * 0.31f);
+                    path.lineTo(s * 0.64f, s * 0.45f);
+                    path.lineTo(s * 0.42f, s * 0.59f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case CHART: {
+                    float[] hs = {0.34f, 0.58f, 0.82f};
+                    for (int i = 0; i < 3; i++) {
+                        float x = s * (0.1f + i * 0.29f);
+                        r.set(x, s * (0.92f - hs[i]), x + s * 0.21f, s * 0.92f);
+                        cv.drawRoundRect(r, s * 0.05f, s * 0.05f, fill);
+                    }
+                    break;
+                }
+                case PENCIL: {
+                    cv.save();
+                    cv.rotate(45, s / 2, s / 2);
+                    r.set(s * 0.39f, s * 0.02f, s * 0.61f, s * 0.16f);
+                    cv.drawRoundRect(r, s * 0.05f, s * 0.05f, fill);
+                    cv.drawRect(s * 0.39f, s * 0.21f, s * 0.61f, s * 0.76f, fill);
+                    path.moveTo(s * 0.39f, s * 0.8f);
+                    path.lineTo(s * 0.61f, s * 0.8f);
+                    path.lineTo(s * 0.5f, s * 1.0f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    cv.restore();
+                    break;
+                }
+                case LIST: {
+                    stroke.setStrokeWidth(s * 0.09f);
+                    for (int i = 0; i < 3; i++) {
+                        float y = s * (0.22f + i * 0.28f);
+                        cv.drawCircle(s * 0.13f, y, s * 0.065f, fill);
+                        cv.drawLine(s * 0.32f, y, s * 0.92f, y, stroke);
+                    }
+                    break;
+                }
+                case SLIDERS: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    float[] kx = {0.66f, 0.34f, 0.58f};
+                    for (int i = 0; i < 3; i++) {
+                        float y = s * (0.2f + i * 0.3f);
+                        cv.drawLine(s * 0.06f, y, s * (kx[i] - 0.13f), y, stroke);
+                        cv.drawLine(s * (kx[i] + 0.13f), y, s * 0.94f, y, stroke);
+                        cv.drawCircle(s * kx[i], y, s * 0.09f, stroke);
+                    }
+                    break;
+                }
+                case PEOPLE: {
+                    cv.drawCircle(s * 0.36f, s * 0.33f, s * 0.15f, fill);
+                    r.set(s * 0.06f, s * 0.54f, s * 0.66f, s * 1.1f);
+                    cv.drawArc(r, 180, 180, true, fill);
+                    cv.drawCircle(s * 0.71f, s * 0.37f, s * 0.12f, fill);
+                    path.moveTo(s * 0.7f, s * 0.82f);
+                    path.lineTo(s * 0.97f, s * 0.82f);
+                    path.quadTo(s * 0.97f, s * 0.55f, s * 0.71f, s * 0.55f);
+                    path.lineTo(s * 0.65f, s * 0.56f);
+                    path.quadTo(s * 0.72f, s * 0.68f, s * 0.7f, s * 0.82f);
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case PHOTO: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    r.set(s * 0.06f, s * 0.14f, s * 0.94f, s * 0.86f);
+                    cv.drawRoundRect(r, s * 0.13f, s * 0.13f, stroke);
+                    cv.drawCircle(s * 0.32f, s * 0.38f, s * 0.08f, fill);
+                    path.moveTo(s * 0.14f, s * 0.76f);
+                    path.lineTo(s * 0.38f, s * 0.54f);
+                    path.lineTo(s * 0.5f, s * 0.64f);
+                    path.lineTo(s * 0.68f, s * 0.44f);
+                    path.lineTo(s * 0.88f, s * 0.66f);
+                    path.lineTo(s * 0.88f, s * 0.78f);
+                    path.lineTo(s * 0.14f, s * 0.78f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    break;
+                }
+                case BELL: {
+                    path.moveTo(s * 0.12f, s * 0.74f);
+                    path.quadTo(s * 0.24f, s * 0.64f, s * 0.24f, s * 0.44f);
+                    path.cubicTo(s * 0.24f, s * 0.04f, s * 0.76f, s * 0.04f, s * 0.76f, s * 0.44f);
+                    path.quadTo(s * 0.76f, s * 0.64f, s * 0.88f, s * 0.74f);
+                    path.close();
+                    cv.drawPath(path, fill);
+                    r.set(s * 0.39f, s * 0.72f, s * 0.61f, s * 0.94f);
+                    cv.drawArc(r, 0, 180, true, fill);
+                    break;
+                }
+                case DOT: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    cv.drawCircle(s / 2, s / 2, s * 0.4f, stroke);
+                    cv.drawCircle(s / 2, s / 2, s * 0.18f, fill);
+                    break;
+                }
+                case CUT: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    cv.drawCircle(s * 0.25f, s * 0.78f, s * 0.13f, stroke);
+                    cv.drawCircle(s * 0.75f, s * 0.78f, s * 0.13f, stroke);
+                    cv.drawLine(s * 0.32f, s * 0.67f, s * 0.7f, s * 0.1f, stroke);
+                    cv.drawLine(s * 0.68f, s * 0.67f, s * 0.3f, s * 0.1f, stroke);
+                    break;
+                }
+                case USERS_CARD: {
+                    stroke.setStrokeWidth(s * 0.085f);
+                    r.set(s * 0.04f, s * 0.16f, s * 0.96f, s * 0.84f);
+                    cv.drawRoundRect(r, s * 0.12f, s * 0.12f, stroke);
+                    cv.drawCircle(s * 0.33f, s * 0.42f, s * 0.09f, fill);
+                    r.set(s * 0.18f, s * 0.54f, s * 0.48f, s * 0.84f);
+                    cv.drawArc(r, 180, 180, true, fill);
+                    cv.drawLine(s * 0.62f, s * 0.42f, s * 0.8f, s * 0.42f, stroke);
+                    cv.drawLine(s * 0.62f, s * 0.6f, s * 0.8f, s * 0.6f, stroke);
+                    break;
+                }
+                case SEARCH: {
+                    stroke.setStrokeWidth(s * 0.1f);
+                    cv.drawCircle(s * 0.42f, s * 0.42f, s * 0.28f, stroke);
+                    cv.drawLine(s * 0.64f, s * 0.64f, s * 0.88f, s * 0.88f, stroke);
                     break;
                 }
                 default:

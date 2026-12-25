@@ -70,6 +70,7 @@ final class DcrGateway {
     private static String selfId;
     private static final Map<String, String> userNames = new HashMap<>();
     private static final Map<String, String> nicks = new HashMap<>();
+    private static final Map<String, String> avatars = new HashMap<>();   // uid или gid|uid -> хэш картинки
     private static final Map<String, JSONObject> presence = new HashMap<>();
     private static final Map<String, Guild> guilds = new HashMap<>();
     private static final Map<String, JSONObject> channels = new HashMap<>();
@@ -129,13 +130,13 @@ final class DcrGateway {
     }
 
     static final class VoiceMember {
-        String id, name;
+        String id, name, avatarUrl;
         boolean me, selfMute, selfDeaf, serverMute, serverDeaf, video, streaming;
         int platform;
     }
 
     static final class VoiceRoom {
-        String channelName, guildName;
+        String channelName, guildName, channelId, guildId;
         List<VoiceMember> members = new ArrayList<>();
     }
 
@@ -448,6 +449,7 @@ final class DcrGateway {
         String id = str(u.opt("id"));
         String n = userName(u);
         if (id != null && n != null) userNames.put(id, n);
+        if (id != null && u.has("avatar")) avatars.put(id, str(u.opt("avatar")));
     }
 
     private static void rememberPresence(JSONObject p) {
@@ -487,6 +489,11 @@ final class DcrGateway {
             String nick = str(m.opt("nick"));
             if (nick != null) nicks.put(gid + "|" + uid, nick);
             else if (m.has("nick")) nicks.remove(gid + "|" + uid);
+            if (m.has("avatar")) {
+                String a = str(m.opt("avatar"));
+                if (a != null) avatars.put(gid + "|" + uid, a);
+                else avatars.remove(gid + "|" + uid);
+            }
         }
         JSONObject pres = m.optJSONObject("presence");
         if (pres != null && uid != null) {
@@ -794,7 +801,12 @@ final class DcrGateway {
         return out.isEmpty() ? null : out;
     }
 
-    private static void cacheMessage(JSONObject msg) {
+    private static boolean selfAuthor(Msg m) { return m.authorId != null && m.authorId.equals(selfId); }
+
+    private static void cacheMessage(JSONObject msg) { cacheMessage(msg, false); }
+
+    /** live — сообщение пришло только что (а не история канала): его вложения качаем сразу. */
+    private static void cacheMessage(JSONObject msg, boolean live) {
         String mid = str(msg.opt("id"));
         if (mid == null) return;
         JSONObject author = msg.optJSONObject("author");
@@ -819,6 +831,15 @@ final class DcrGateway {
         }
         m.attachments = attachments(msg);
         m.flags = msg.optLong("flags", 0);
+        if (m.attachments != null && live && !selfAuthor(m)) {
+            List<Long> sizes = new ArrayList<>();
+            JSONArray at = msg.optJSONArray("attachments");
+            for (int i = 0; at != null && i < at.length(); i++) {
+                JSONObject o = at.optJSONObject(i);
+                if (o != null && str(o.opt("url")) != null) sizes.add(o.optLong("size", 0));
+            }
+            DcrMediaKeep.prefetch(mid, m.attachments, sizes, m.guild != null);
+        }
         messages.remove(mid);
         messages.put(mid, m);
         if (messages.size() > MAX_CACHED) {
@@ -871,6 +892,39 @@ final class DcrGateway {
         return e;
     }
 
+    /** Вложения удалённого сообщения остаются на телефоне, лог показывает их файлы. */
+    private static void keepMedia(String mid, LogEntry e) {
+        DcrMediaKeep.keep(mid, e.attachments, files -> {
+            synchronized (lock) {
+                e.attachments = files;
+                logDirty = true;
+            }
+            scheduleNotify();
+        });
+    }
+
+    static boolean deleteBanners() { return DcrPrefs.bool("delete_banner", true); }
+    static void setDeleteBanners(boolean v) { DcrPrefs.putBool("delete_banner", v); }
+
+    private static long lastDeleteBanner;
+    private static int deleteBurst;
+
+    /** Плашка «X удалил сообщение»; пачка удалений подряд — одной плашкой со счётчиком. */
+    private static void deleted(Msg m) {
+        if (!deleteBanners() || DcrOverlay.resumedActivity() == null || DcrSheet.isOpen()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean burst = now - lastDeleteBanner < 3000;
+        lastDeleteBanner = now;
+        if (burst) {
+            DcrBanner.show(DcrUi.IconView.TRASH, DcrUi.RED, "Удалено ещё " + ++deleteBurst, "Всё лежит в «Удалённые и изменённые»");
+            return;
+        }
+        deleteBurst = 0;
+        String t = m.content == null || m.content.isEmpty() ? m.attachments != null ? "📎 вложение" : "(без текста)" : m.content;
+        if (t.length() > 140) t = t.substring(0, 140) + "…";
+        DcrBanner.show(DcrUi.IconView.TRASH, DcrUi.RED, m.author + " удалил сообщение", t.replace('\n', ' ') + "\n" + placeFor(m.channel, m.guild));
+    }
+
     private static String flat(String s, int max) {
         String t = s.replace("\r", "").replace("\n", " / ").trim();
         if (t.length() > max) t = t.substring(0, max) + "…";
@@ -884,7 +938,7 @@ final class DcrGateway {
         synchronized (lock) {
             switch (t) {
                 case "MESSAGE_CREATE":
-                    cacheMessage(d);
+                    cacheMessage(d, true);
                     break;
                 case "MESSAGE_UPDATE": {
                     String mid = str(d.opt("id"));
@@ -942,7 +996,9 @@ final class DcrGateway {
                         e.kind = KIND_DELETED;
                         e.updated = System.currentTimeMillis();
                         toTop(e);
+                        keepMedia(mid, e);
                     }
+                    if (cached != null && !mine) deleted(cached);
                     if (keeperEnabled() && cached != null && !mine) {
                         String text = cached.content;
                         String marked = text.isEmpty() ? "-# 🗑️ удалено (было вложение)" : "-# 🗑️ удалено\n" + text;
@@ -972,6 +1028,8 @@ final class DcrGateway {
                         e.kind = KIND_DELETED;
                         e.updated = System.currentTimeMillis();
                         toTop(e);
+                        keepMedia(mid, e);
+                        if (!selfAuthor(cached)) deleted(cached);
                     }
                     break;
                 }
@@ -1489,6 +1547,17 @@ final class DcrGateway {
         return n;
     }
 
+    /** Адрес аватарки (серверная, если есть). Вызывать под lock. */
+    private static String avatarOf(String uid, String gid) {
+        return DcrAvatars.url(uid, avatars.get(uid), gid, gid != null ? avatars.get(gid + "|" + uid) : null);
+    }
+
+    static String avatarUrl(String uid) {
+        synchronized (lock) {
+            return avatarOf(uid, null);
+        }
+    }
+
     static List<HiddenGuild> hiddenGuilds() {
         List<HiddenGuild> out = new ArrayList<>();
         synchronized (lock) {
@@ -1562,6 +1631,8 @@ final class DcrGateway {
             if (cid == null) return null;
             String gid = str(mine.opt("guild_id"));
             VoiceRoom room = new VoiceRoom();
+            room.channelId = cid;
+            room.guildId = gid;
             JSONObject c = channels.get(cid);
             String cname = c != null ? str(c.opt("name")) : null;
             room.channelName = cname != null ? cname : (gid != null ? "Голосовой канал" : "Звонок");
@@ -1575,6 +1646,7 @@ final class DcrGateway {
                 m.me = m.id.equals(selfId);
                 String n = nameOf(m.id, gid);
                 m.name = n != null ? n : "Участник";
+                m.avatarUrl = avatarOf(m.id, gid);
                 m.selfMute = vs.optBoolean("self_mute");
                 m.selfDeaf = vs.optBoolean("self_deaf");
                 m.serverMute = vs.optBoolean("mute");

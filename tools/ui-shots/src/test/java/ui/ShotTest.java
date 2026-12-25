@@ -145,11 +145,11 @@ public class ShotTest {
         View body = scroll.getChildAt(0);
         scroll.removeView(body);
         android.widget.FrameLayout holder = new android.widget.FrameLayout(sheet.getContext());
-        holder.setBackgroundColor(0xFF111214);
+        holder.setBackgroundColor(0xFF08080A);
         int p = (int) (16 * sheet.getResources().getDisplayMetrics().density);
         holder.setPadding(p, p, p, p);
         holder.addView(body);
-        shot(holder, name + "_full", w, 0xFF111214, 0);
+        shot(holder, name + "_full", w, 0xFF08080A, 0);
     }
 
     private static View findScroll(View v) {
@@ -287,6 +287,75 @@ public class ShotTest {
         upd.setAccessible(true);
         upd.invoke(null);
         shot(win, "6_voice_window", 0, 0xFF1E1F22, 0);
+
+        // кадр записи «как на ПК»
+        Class<?> cc = Class.forName("com.dcr.hook.DcrCallCanvas");
+        java.lang.reflect.Constructor<?> ck = cc.getDeclaredConstructor();
+        ck.setAccessible(true);
+        Object canvas = ck.newInstance();
+        Method dr = cc.getDeclaredMethod("draw", Canvas.class, float.class, float.class, boolean.class);
+        dr.setAccessible(true);
+        Bitmap fr = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+        dr.invoke(canvas, new Canvas(fr), 1280f, 720f, true);
+        savePng(fr, "12_call_frame");
+
+        // идёт запись
+        Method eg = Class.forName("com.dcr.hook.DcrRecorderEngine").getDeclaredMethod("get");
+        eg.setAccessible(true);
+        Object eng = eg.invoke(null);
+        Field mode = eng.getClass().getDeclaredField("mode"), st0 = eng.getClass().getDeclaredField("startElapsedMs");
+        mode.setAccessible(true);
+        st0.setAccessible(true);
+        st0.setLong(eng, SystemClock.elapsedRealtime() - 192_000L);
+        mode.setInt(eng, 2);
+        d = openSheet(a, 0);
+        shootSheet(d, "1_record_recording");
+        d.dismiss();
+        idle(500);
+        mode.setInt(eng, 0);
+
+        // звуки: файлы, папка, избранное
+        Method lc = ov.getDeclaredMethod("soundpadDir", Context.class);
+        lc.setAccessible(true);
+        File dir = (File) lc.invoke(null, a);
+        for (String n : new String[]{"Бананы.mp3", "Радиация.wav", "Вжух.ogg", "Смех.mp3", "Аплодисменты.m4a"}) {
+            try (FileOutputStream o = new FileOutputStream(new File(dir, n))) {
+                o.write(new byte[300_000]);
+            }
+        }
+        String ds = "com.dcr.hook.DcrSounds";
+        String fid = (String) call(ds, "createFolder", new Class<?>[]{String.class}, "Мемы");
+        for (String n : new String[]{"Бананы.mp3", "Вжух.ogg"}) call(ds, "setInFolder", new Class<?>[]{String.class, String.class, boolean.class}, fid, n, true);
+        call(ds, "set", new Class<?>[]{String.class, String.class, Object.class}, "Бананы.mp3", "fav", true);
+        call(ds, "set", new Class<?>[]{String.class, String.class, Object.class}, "Смех.mp3", "loop", true);
+        d = openSheet(a, 2);
+        shootSheet(d, "3_sounds_filled");
+        d.dismiss();
+        idle(500);
+        shootLatest("13_sounds_all", "com.dcr.hook.DcrSoundsUi", "showAll", a);
+        call("com.dcr.hook.DcrSoundsUi", "settings", new Class<?>[]{Activity.class, File.class}, a, new File(dir, "Бананы.mp3"));
+        idle(1500);
+        d = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        shootSheet(d, "14_sound_settings");
+        d.dismiss();
+        idle(500);
+        View card = (View) call("com.dcr.hook.DcrSoundDot", "buildCard", new Class<?>[]{Activity.class}, a);
+        shot(card, "15_sound_dot_card", (int) (264 * a.getResources().getDisplayMetrics().density), 0xFF313338, 24);
+        shootLatest("16_female_tuning", "com.dcr.hook.DcrTabs", "showTuning", a);
+
+        // статистика
+        Object room = call("com.dcr.hook.DcrGateway", "voiceRoom", new Class<?>[0]);
+        for (int i = 0; i < 7; i++) {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -i);
+            call("com.dcr.hook.DcrVoiceStats", "add", new Class<?>[]{room.getClass(), double.class, String.class}, room,
+                    1800.0 * (1 + (i * 5) % 4), new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.getTime()));
+        }
+        shootLatest("17_voice_stats", "com.dcr.hook.DcrVoiceStats", "showScreen", a);
+        shootLatest("18_recordings", "com.dcr.hook.DcrSheet", "showRecordings", a);
+        View ban = (View) call("com.dcr.hook.DcrBanner", "build", new Class<?>[]{Context.class, int.class, int.class, String.class, String.class, String.class, Runnable.class},
+                a, 17, 0xFFE5484D, "Кот удалил сообщение", "ой это не сюда\nНаш сервер · #чат", null, null);
+        shot(ban, "19_banner", (int) (369 * a.getResources().getDisplayMetrics().density), 0xFF313338, 24);
         simulateCall(false);
     }
 }

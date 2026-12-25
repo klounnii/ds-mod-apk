@@ -2,28 +2,18 @@ package com.dcr.hook;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.DisplayMetrics;
-import android.view.PixelCopy;
 import android.view.Surface;
-import android.view.View;
-import android.view.Window;
 
 import com.dcr.core.DcrPcm;
 import com.dcr.core.DcrRingBuffer;
@@ -44,7 +34,7 @@ import java.util.Locale;
  * Аудио-насос: каждые 10 мс забирает звук собеседников и микрофона из хуков, микширует и раздаёт
  * потребителям (WAV-запись и AAC-энкодер видео-сессии).
  *
- * Видео-сессия: кадры окна Discord (PixelCopy) -> H.264 + AAC. Закодированный поток пишется сразу
+ * Видео-сессия: кадр «как на ПК» (DcrCallCanvas: участники, демки, часы) -> H.264 + AAC. Закодированный поток пишется сразу
  * в несколько приёмников: ручная запись «Записать звонок» и кольцо 30-секундных сегментов «Отката»,
  * которое пишется само во время звонка. «Сохранить» склеивает последние N минут в один MP4.
  */
@@ -60,8 +50,9 @@ final class DcrRecorderEngine {
     private static final long AUDIO_LATENCY_US = 1_000_000L * AUDIO_LATENCY_FRAMES / DcrPcm.TARGET_SAMPLE_RATE;
     private static final int AAC_FRAME = 1024;
     private static final int VIDEO_FPS = 20;
-    private static final int VIDEO_MAX_SIDE = 1280;
-    private static final int VIDEO_BITRATE = 2_500_000;
+    /** Кадр «как на ПК»: одинаковый на любом телефоне. */
+    private static final int VIDEO_W = 1280, VIDEO_H = 720;
+    private static final int VIDEO_BITRATE = 3_000_000;
     private static final long SEGMENT_US = 30_000_000L;
     private static final long CALL_END_GRACE_MS = 8_000L;
 
@@ -113,16 +104,12 @@ final class DcrRecorderEngine {
     private long sessionStartNs;
     private int videoW, videoH;
     private volatile boolean frameInFlight;
-    private Bitmap captureBitmap;
-    private volatile boolean hasFrame;
+    private long lastDrawMs;
+    private final DcrCallCanvas canvas = new DcrCallCanvas();
     private long firstPostNs;
     private long videoPtsOffsetUs = Long.MIN_VALUE;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     private final MediaCodec.BufferInfo outInfo = new MediaCodec.BufferInfo();
-    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final SimpleDateFormat stampFmt = new SimpleDateFormat("dd.MM.yyyy  HH:mm:ss", Locale.US);
 
     /* ---------------- Откат ---------------- */
     private volatile boolean replayRecording;
@@ -130,6 +117,7 @@ final class DcrRecorderEngine {
     private final ArrayList<Segment> segments = new ArrayList<>();
     private volatile long replayAvailableUs;
     private volatile boolean replaySaving;
+    private volatile float saveProgress;
     private long lastCallSeenMs;
     private volatile long callStartMs;
     private final LevelTrack levels = new LevelTrack();
@@ -201,6 +189,12 @@ final class DcrRecorderEngine {
         final long durUs;
         /** Время первых кадров на общей шкале сессии: по ним сегменты стыкуются без пропусков. */
         final long videoUs, audioUs, endUs;
+
+        Segment(File f, long dur) {
+            file = f;
+            durUs = endUs = dur;
+            videoUs = audioUs = 0;
+        }
 
         Segment(MuxSink s) {
             file = s.file;
@@ -302,8 +296,6 @@ final class DcrRecorderEngine {
         HandlerThread t = new HandlerThread("dcr-worker");
         t.start();
         worker = new Handler(t.getLooper());
-        textPaint.setColor(Color.WHITE);
-        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
     }
 
     /** Запускается один раз при старте Discord. */
@@ -380,7 +372,7 @@ final class DcrRecorderEngine {
         else if (!wantReplay && replayRecording) stopReplay();
 
         boolean wantSession = replayRecording || mode == MODE_SCREEN;
-        if (wantSession && !sessionActive) startSession(null);
+        if (wantSession && !sessionActive) startSession();
         else if (!wantSession && sessionActive) stopSession();
 
         boolean wantPump = mode != MODE_NONE || sessionActive;
@@ -457,7 +449,7 @@ final class DcrRecorderEngine {
     void startScreen(Activity activity, StartCallback cb) {
         worker.post(() -> {
             if (mode != MODE_NONE) { postStart(cb, "Запись уже идёт"); return; }
-            if (!sessionActive && !startSession(activity)) {
+            if (!sessionActive && !startSession()) {
                 postStart(cb, "Не удалось запустить H.264/AAC-энкодер (см. Ещё → Логи)");
                 return;
             }
@@ -514,26 +506,8 @@ final class DcrRecorderEngine {
 
     /* ================================ видео-сессия ================================ */
 
-    private boolean startSession(Activity hint) {
-        int w, h;
-        Activity a = hint != null ? hint : DcrOverlay.currentActivity();
-        View decor = a != null ? a.getWindow().peekDecorView() : null;
-        if (decor != null && decor.getWidth() > 0) {
-            w = decor.getWidth();
-            h = decor.getHeight();
-        } else {
-            DisplayMetrics dm = app.getResources().getDisplayMetrics();
-            w = dm.widthPixels;
-            h = dm.heightPixels;
-        }
-        int longSide = Math.max(w, h);
-        if (longSide > VIDEO_MAX_SIDE) {
-            double k = (double) VIDEO_MAX_SIDE / longSide;
-            w = (int) Math.round(w * k);
-            h = (int) Math.round(h * k);
-        }
-        w = Math.max(160, (w / 16) * 16);
-        h = Math.max(160, (h / 16) * 16);
+    private boolean startSession() {
+        final int w = VIDEO_W, h = VIDEO_H;
         try {
             MediaFormat vf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
             vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
@@ -567,8 +541,6 @@ final class DcrRecorderEngine {
         aacPackets = 0;
         firstPostNs = 0;
         videoPtsOffsetUs = Long.MIN_VALUE;
-        captureBitmap = null;
-        hasFrame = false;
         frameInFlight = false;
         sessionStartNs = System.nanoTime();
         sessionActive = true;
@@ -606,7 +578,6 @@ final class DcrRecorderEngine {
         videoEnc = null;
         audioEnc = null;
         inputSurface = null;
-        captureBitmap = null;
     }
 
     private void requestKeyFrame() {
@@ -620,59 +591,35 @@ final class DcrRecorderEngine {
         }
     }
 
-    /** Главный поток: снимок окна Discord. Если Discord свёрнут — повторяется последний кадр. */
+    /** Главный поток: снимаем открытые демки и камеры, остальное рисует рабочий поток. */
     private void captureFrame() {
         if (frameInFlight) return;
-        Activity a = DcrOverlay.resumedActivity();
-        Window win = a != null ? a.getWindow() : null;
-        View decor = win != null ? win.peekDecorView() : null;
-        if (decor == null || decor.getWidth() <= 0 || !decor.isAttachedToWindow()) {
-            frameInFlight = true;
-            worker.post(() -> { drawFrame(); frameInFlight = false; });
+        frameInFlight = true;
+        boolean picture = DcrPrefs.replayVideo() || mode == MODE_SCREEN;
+        if (picture && DcrOverlay.resumedActivity() != null) DcrVideoGrab.grab();
+        // без видео картинка меняется редко, а без «Отката с видео» она не нужна вовсе — бережём батарею
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastDrawMs < (!picture ? 900 : DcrVideoGrab.recentVideo() ? 0 : 95)) {
+            frameInFlight = false;
             return;
         }
-        int dw = decor.getWidth();
-        int dh = decor.getHeight();
-        float scale = Math.min((float) videoW / dw, (float) videoH / dh);
-        int bw = Math.max(2, Math.round(dw * scale));
-        int bh = Math.max(2, Math.round(dh * scale));
-        if (captureBitmap == null || captureBitmap.getWidth() != bw || captureBitmap.getHeight() != bh) {
-            captureBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-            hasFrame = false;
-        }
-        final Bitmap bmp = captureBitmap;
-        frameInFlight = true;
-        if (Build.VERSION.SDK_INT >= 26) {
+        lastDrawMs = now;
+        worker.post(() -> {
             try {
-                PixelCopy.request(win, bmp, result -> {
-                    if (result == PixelCopy.SUCCESS) hasFrame = true;
-                    drawFrame();
-                    frameInFlight = false;
-                }, worker);
-            } catch (IllegalArgumentException e) {
-                worker.post(() -> { drawFrame(); frameInFlight = false; });
+                drawFrame();
+            } finally {
+                frameInFlight = false;
             }
-        } else {
-            Canvas c = new Canvas(bmp);
-            c.scale((float) bw / dw, (float) bh / dh);
-            decor.draw(c);
-            hasFrame = true;
-            worker.post(() -> { drawFrame(); frameInFlight = false; });
-        }
+        });
     }
 
-    /** Рабочий поток: кадр + плашки «как на ПК» (дата/время, кто говорит) во входную поверхность энкодера. */
+    /** Рабочий поток: кадр «как на ПК» во входную поверхность энкодера. */
     private void drawFrame() {
         if (!sessionActive || inputSurface == null) return;
         try {
             Canvas c = inputSurface.lockHardwareCanvas();
             try {
-                c.drawColor(Color.BLACK);
-                Bitmap bmp = captureBitmap;
-                if (bmp != null && hasFrame) {
-                    c.drawBitmap(bmp, (videoW - bmp.getWidth()) / 2f, (videoH - bmp.getHeight()) / 2f, bmpPaint);
-                }
-                drawOverlay(c);
+                canvas.draw(c, videoW, videoH, includeMicrophone);
             } finally {
                 inputSurface.unlockCanvasAndPost(c);
             }
@@ -682,38 +629,11 @@ final class DcrRecorderEngine {
         }
     }
 
-    private void drawOverlay(Canvas c) {
-        float u = Math.max(videoW, videoH) / 1280f;
-        float pad = 14 * u;
-        float th = 22 * u;
-        textPaint.setTextSize(th);
-        String stamp = stampFmt.format(new Date());
-        drawPill(c, pad, pad, stamp, Color.argb(160, 0, 0, 0), Color.argb(255, 237, 66, 69));
+    /** Сколько демок и камер сейчас в кадре записи. */
+    int videosInFrame() { return canvas.videosDrawn; }
 
-        float y = videoH - pad - th * 1.8f;
-        float x = pad;
-        x = drawPill(c, x, y, "Собеседники", DcrAudioHook.isRemoteSpeaking()
-                ? Color.argb(220, 35, 165, 90) : Color.argb(150, 0, 0, 0), 0) + 8 * u;
-        drawPill(c, x, y, includeMicrophone ? "Ты" : "Ты (без мик)", DcrAudioHook.isMicSpeaking() && includeMicrophone
-                ? Color.argb(220, 35, 165, 90) : Color.argb(150, 0, 0, 0), 0);
-    }
-
-    /** @return правая граница плашки. */
-    private float drawPill(Canvas c, float x, float y, String text, int bg, int dotColor) {
-        float th = textPaint.getTextSize();
-        float padX = th * 0.6f;
-        float dot = dotColor != 0 ? th * 0.9f : 0;
-        float w = textPaint.measureText(text) + padX * 2 + dot;
-        float h = th * 1.6f;
-        pillPaint.setColor(bg);
-        c.drawRoundRect(new RectF(x, y, x + w, y + h), h / 2, h / 2, pillPaint);
-        if (dotColor != 0) {
-            pillPaint.setColor(dotColor);
-            c.drawCircle(x + padX + th * 0.3f, y + h / 2, th * 0.28f, pillPaint);
-        }
-        c.drawText(text, x + padX + dot, y + h / 2 + th * 0.35f, textPaint);
-        return x + w;
-    }
+    /** Доля склейки отката 0..1 (−1 — не сохраняем). */
+    float saveProgress() { return replaySaving ? saveProgress : -1f; }
 
     /** Кормит AAC-энкодер из очереди насоса. */
     private void feedAac() {
@@ -809,10 +729,11 @@ final class DcrRecorderEngine {
         replayCur = null;
         replayRecording = true;
         requestKeyFrame();
-        DcrLog.i("откат: запись идёт (" + DcrPrefs.replayMinutes() + " мин)");
+        DcrLog.i("откат: запись идёт (весь звонок)");
     }
 
     private void stopReplay() {
+        DcrVideoGrab.clear();
         replayRecording = false;
         closeReplaySegment();
         DcrLog.i("откат: звонок закончился, накоплено " + replayAvailableSec() + " c");
@@ -849,31 +770,48 @@ final class DcrRecorderEngine {
         updateReplayAvailable();
     }
 
+    private static final long LOW_DISK = 1500L << 20;
+    private volatile long replayBytes, replayCapSec = 4 * 3600;
+
+    /** На сколько хватит места: свободное (минус запас 1.5 ГБ) по измеренному расходу; не больше 6 часов. */
+    long replayCapacitySec() { return Math.max(replayCapSec, replayAvailableSec()); }
+
+    private void updateCapacity() {
+        long total = 0, us = 0;
+        for (Segment s : segments) {
+            total += s.file.length();
+            us += s.durUs;
+        }
+        replayBytes = total;
+        double perSec = us > 60_000_000L ? Math.max(12_000, total / (us / 1e6)) : DcrPrefs.replayVideo() ? 160_000 : 40_000;
+        long free = DcrRecordingStore.privateDir(app).getUsableSpace();
+        replayCapSec = (long) Math.min(6 * 3600, us / 1e6 + Math.max(0, free - LOW_DISK) / perSec);
+    }
+
+    /** Откат хранит весь звонок; старое уходит, только если кончается место (или прошло 6 часов). */
     private void pruneSegments() {
         if (replaySaving) return;
-        long keepUs = DcrPrefs.replayMinutes() * 60_000_000L + SEGMENT_US;
         long total = 0;
-        for (int i = segments.size() - 1; i >= 0; i--) {
-            total += segments.get(i).durUs;
-            if (total > keepUs && i < segments.size() - 1) {
-                for (int j = i - 1; j >= 0; j--) {
-                    //noinspection ResultOfMethodCallIgnored
-                    segments.get(j).file.delete();
-                    segments.remove(j);
-                }
-                break;
-            }
+        for (Segment s : segments) total += s.durUs;
+        boolean low = DcrRecordingStore.privateDir(app).getUsableSpace() < LOW_DISK;
+        while (segments.size() > 1 && (total > 6 * 3600_000_000L || low && total > 600_000_000L)) {
+            Segment s = segments.remove(0);
+            total -= s.durUs;
+            //noinspection ResultOfMethodCallIgnored
+            s.file.delete();
+            low = DcrRecordingStore.privateDir(app).getUsableSpace() < LOW_DISK;
         }
+        updateCapacity();
     }
 
     private void updateReplayAvailable() {
         long total = replayCur != null ? replayCur.durationUs() : 0;
         for (Segment s : segments) total += s.durUs;
-        replayAvailableUs = Math.min(total, DcrPrefs.replayMinutes() * 60_000_000L);
+        replayAvailableUs = total;
     }
 
-    /** Сохраняет последние N минут «Отката» в один MP4. */
-    void saveReplay(StopCallback cb) { saveReplay(DcrPrefs.replayMinutes() * 60L, 0, cb); }
+    /** Сохраняет весь «Откат» в один файл. */
+    void saveReplay(StopCallback cb) { saveReplay(0, 0, cb); }
 
     /**
      * Сохраняет кусочек «Отката» в один MP4: длиной {@code lenSec} секунд, который кончается
@@ -899,11 +837,13 @@ final class DcrRecorderEngine {
             final long endUs = Math.max(0, total - agoSec * 1_000_000L);
             final long startUs = Math.max(0, endUs - want);
             replaySaving = true;
+            saveProgress = 0;
+            final boolean withVideo = DcrPrefs.replayVideo();
             new Thread(() -> {
-                File out = new File(DcrRecordingStore.privateDir(app), makeName("Replay", "mp4"));
+                File out = new File(DcrRecordingStore.privateDir(app), makeName("Replay", withVideo ? "mp4" : "m4a"));
                 String err = null;
                 try {
-                    concat(snap, at, startUs, endUs, out);
+                    concat(snap, at, startUs, endUs, out, withVideo, p -> saveProgress = p);
                 } catch (Throwable t) {
                     DcrLog.e("откат: склейка", t);
                     err = "Не удалось склеить откат: " + t.getMessage();
@@ -939,7 +879,8 @@ final class DcrRecorderEngine {
     }
 
     /** Склеивает сегменты, оставляя окно [startUs, endUs] времени звонка (с ближайшего ключевого кадра). */
-    private static void concat(List<Segment> segs, long[] at0, long startUs, long endUs, File out) throws Exception {
+    private static void concat(List<Segment> segs, long[] at0, long startUs, long endUs, File out, boolean withVideo,
+                               java.util.function.Consumer<Float> progress) throws Exception {
         long cutUs = Math.max(0, startUs);
 
         MediaMuxer mux = null;
@@ -966,7 +907,7 @@ final class DcrRecorderEngine {
                     if (vi < 0 || ai < 0) continue;
                     if (mux == null) {
                         mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-                        vt = mux.addTrack(ex.getTrackFormat(vi));
+                        if (withVideo) vt = mux.addTrack(ex.getTrackFormat(vi));
                         at = mux.addTrack(ex.getTrackFormat(ai));
                         mux.start();
                     }
@@ -990,9 +931,10 @@ final class DcrRecorderEngine {
                             base = g;
                         }
                         long pts = g - base;
+                        if (isV && progress != null && endUs > base) progress.accept(Math.min(1f, pts / (float) (endUs - base)));
                         if (pts >= 0 && pts > (isV ? lastV : lastA)) {
                             bi.set(0, size, pts, isV && sync ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
-                            mux.writeSampleData(isV ? vt : at, buf, bi);
+                            if (!isV || withVideo) mux.writeSampleData(isV ? vt : at, buf, bi);
                             if (isV) lastV = pts; else lastA = pts;
                             written++;
                         }
@@ -1011,6 +953,12 @@ final class DcrRecorderEngine {
         }
     }
 
+    /** Вырезает кусок готовой записи (мс) в новый файл рядом; без пережатия, с ближайшего ключевого кадра. */
+    static void trim(File src, long fromMs, long toMs, File out) throws Exception {
+        Segment s = new Segment(src, toMs * 1000L);
+        concat(java.util.Collections.singletonList(s), new long[]{0, s.durUs + 1_000_000L}, fromMs * 1000L, toMs * 1000L, out, true, null);
+    }
+
     /** Удалить накопленный откат (кнопка в «Ещё»). */
     void clearReplay(Runnable done) {
         worker.post(() -> {
@@ -1025,14 +973,6 @@ final class DcrRecorderEngine {
                 if (replayRecording) requestKeyFrame();
             }
             if (done != null) main.post(done);
-        });
-    }
-
-    /** Новое значение длины отката: сразу обрезаем лишнее. */
-    void onReplayMinutesChanged() {
-        worker.post(() -> {
-            pruneSegments();
-            updateReplayAvailable();
         });
     }
 }

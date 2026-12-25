@@ -257,6 +257,14 @@ public final class DcrPcm {
         return (float) Math.max(0.1, Math.min(maxGain, targetRms / Math.sqrt(sum / loud)));
     }
 
+    /** Мягкое ограничение: до 0.8 без изменений, выше — плавно к 1 (без хрипа жёсткой срезки). */
+    public static float softLimit(float x) {
+        float a = Math.abs(x);
+        if (a <= 0.8f) return x;
+        float y = 0.8f + 0.2f * (float) Math.tanh((a - 0.8f) / 0.2f);
+        return x < 0 ? -y : y;
+    }
+
     /**
      * Ограничитель с упреждением 5 мс: заранее плавно убавляет громкость перед пиком,
      * поэтому усиленный звук не хрипит. На месте.

@@ -136,7 +136,7 @@ public final class DcrVoiceFx {
     }
 
     /** TD-PSOLA: двигает тон, сохраняя форманты (голос звучит как другой человек). */
-    private static final class Psola {
+    static final class Psola {
         /** Анализ опережает синтез: начало слога не проскакивает своим голосом. */
         static final double LOOKAHEAD = 0.012;
         static final int BUF = 8192, MASK = BUF - 1;
@@ -156,7 +156,7 @@ public final class DcrVoiceFx {
             java.util.Arrays.fill(dec, 0f);
             inN = 0; decN = 0;
             synNext = 0; anaMark = 0;
-            voiced = 0; lp1 = 0; lp2 = 0; hopCount = 0;
+            voiced = 0; wasVoiced = false; lp1 = 0; lp2 = 0; hopCount = 0;
             delay = (int) (sr * (0.036 + LOOKAHEAD));
             f0Avg = 0; jitter = 0; shimmer = 0; rng = 0x2545F491;
             period = (float) (sr / 140.0);
@@ -231,6 +231,41 @@ public final class DcrVoiceFx {
             if (voiced > 0.6f && f0 > 70f && f0 < 400f) f0Avg = f0Avg <= 0f ? f0 : f0Avg + 0.004f * (f0 - f0Avg);
         }
 
+        private boolean wasVoiced;
+
+        /**
+         * Ставит метку на голосовой импульс (пик энергии периода рядом с ней). Метки «просто через период»
+         * уплывают от импульсов, кусочки режут голос в случайном месте — отсюда гул и «робот».
+         */
+        private double align(double mark, float T, double range) {
+            int hw = Math.max(2, Math.round(0.1f * T)), r = (int) Math.round(range / 4);   // dec — каждый 4-й отсчёт
+            long c = Math.round((mark + 1.67) / 4);
+            double best = -1, left = 0, right = 0, prev = 0;
+            int at = 0;
+            for (int d = -r; d <= r; d++) {
+                if (c + d + hw >= decN || c + d - hw < 0) continue;
+                double e = 0;
+                for (int i = -hw; i <= hw; i++) {
+                    float v = dec[(int) ((c + d + i) & DMASK)];
+                    e += v * v * (1 + Math.cos(Math.PI * i / (hw + 1)));
+                }
+                double u = r > 0 ? d / (double) r : 0;
+                e *= 1 - 0.3 * u * u;
+                if (best >= 0 && d == at + 1) right = e;
+                if (e > best) {
+                    best = e;
+                    at = d;
+                    left = prev;
+                    right = 0;
+                }
+                prev = e;
+            }
+            if (best <= 0) return mark;
+            double den = left - 2 * best + right, off = 0;
+            if (left > 0 && right > 0 && Math.abs(den) > 1e-12) off = Math.max(-0.5, Math.min(0.5, 0.5 * (left - right) / den));
+            return mark + (at + off) * 4;
+        }
+
         private float rnd() {
             rng = xorshift(rng);
             return ((rng & 0xFFFF) / 32768f) - 1f;
@@ -265,11 +300,21 @@ public final class DcrVoiceFx {
                 if (!v) T = (float) (sr * 0.006);
                 if (v) {
                     if (anaMark < s - 4.0 * T || anaMark > s + 4.0 * T) anaMark = s;
-                    while (anaMark + 0.5 * T < s) anaMark += T;
-                    while (anaMark - 0.5 * T > s) anaMark -= T;
+                    boolean moved = false;
+                    while (anaMark + 0.5 * T < s) {
+                        anaMark += T;
+                        moved = true;
+                    }
+                    while (anaMark - 0.5 * T > s) {
+                        anaMark -= T;
+                        moved = true;
+                    }
+                    if (!wasVoiced) anaMark = align(anaMark, T, 0.5 * T);
+                    else if (moved) anaMark = align(anaMark, T, 0.2 * T);
                 } else {
                     anaMark = s;
                 }
+                wasVoiced = v;
                 float f = v ? formant : 1f;
                 // при повышении тона окно короче: иначе под новым голосом слышен старый
                 float W = v && ratio > 1f ? T / (float) Math.sqrt(ratio) : T;
@@ -763,7 +808,7 @@ public final class DcrVoiceFx {
                 break;
             }
             case PRESET_LADY:
-                natural(s, n, 185f * (float) Math.pow(2.0, femSemitones / 12.0), 0.85f, 2.0f, 0.28f, femTimbre,
+                natural(s, n, 185f * (float) Math.pow(2.0, femSemitones / 12.0), 0.85f, 2.0f, 0.33f, femTimbre,
                         1.0f, 1.16f, 0.30f, 0.028f, false, 1.12f);
                 break;
             case PRESET_TEEN:
@@ -852,6 +897,9 @@ public final class DcrVoiceFx {
      * подмешивает/заменяет саундпадом (голос приглушается под звуком, мягкий лимитер)
      * и пишет результат во все каналы (порт dcr_fx_process_buffers_inplace).
      */
+    /** Если задан — сюда кладётся голос без саундпада (для записи, где звуки выключены). */
+    public float[] voiceOnly;
+
     public void processInterleaved(float[] buf, int frames, int channels, boolean applyFx,
                                    float[] soundpad, int soundpadFrames,
                                    boolean soundpadReplace, float soundpadGain) {
@@ -865,6 +913,7 @@ public final class DcrVoiceFx {
         for (int i = 0; i < frames; i++) m[i] = buf[i * channels];
 
         if (hasFx) processMono(m, frames);
+        if (voiceOnly != null && voiceOnly.length >= frames) System.arraycopy(m, 0, voiceOnly, 0, frames);
 
         if (hasSp || duck < 0.999f) {
             // голос приглушается под звуком плавно (~15 мс): резкий скачок громкости щёлкает

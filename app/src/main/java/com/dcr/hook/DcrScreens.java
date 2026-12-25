@@ -38,10 +38,10 @@ final class DcrScreens {
         }
     }
 
-    private static FrameLayout iconTile(Context c, int icon, int color) {
+    static FrameLayout iconTile(Context c, int icon, int color) {
         FrameLayout t = new FrameLayout(c);
-        t.setBackground(round(color == Color.WHITE ? Color.WHITE : alpha(color, 0.17f), dp(c, 12)));
-        t.addView(new IconView(c, icon, color == Color.WHITE ? 0xFF0A0A0B : color),
+        t.setBackground(round(color == Color.WHITE ? SEL : alpha(color, 0.18f), dp(c, 12)));
+        t.addView(new IconView(c, icon, color == Color.WHITE ? TEXT : color),
                 new FrameLayout.LayoutParams(dp(c, 20), dp(c, 20), Gravity.CENTER));
         t.setLayoutParams(lp(dp(c, 44), dp(c, 44)));
         return t;
@@ -54,7 +54,7 @@ final class DcrScreens {
     }
 
     /** Двухпозиционный переключатель (как UISegmentedControl). */
-    private static LinearLayout segmented(Context c, String[] names, int sel, java.util.function.IntConsumer onPick) {
+    static LinearLayout segmented(Context c, String[] names, int sel, java.util.function.IntConsumer onPick) {
         LinearLayout seg = hbox(c);
         seg.setBackground(round(0x0DFFFFFF, dp(c, 12)));
         seg.setPadding(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
@@ -71,8 +71,8 @@ final class DcrScreens {
         paint[0] = () -> {
             for (int i = 0; i < items.size(); i++) {
                 boolean on = i == cur[0];
-                items.get(i).setBackground(on ? round(Color.WHITE, dp(c, 9)) : null);
-                items.get(i).setTextColor(on ? 0xFF0A0A0B : TEXT2);
+                items.get(i).setBackground(on ? roundStroke(SEL, dp(c, 9), dp(c, 1), 0x14FFFFFF) : null);
+                items.get(i).setTextColor(on ? Color.WHITE : TEXT3);
             }
         };
         for (int i = 0; i < items.size(); i++) {
@@ -177,7 +177,7 @@ final class DcrScreens {
                 card.addView(lab);
             }
             TextView body = text(a, v == null || v.isEmpty() ? "(без текста)" : v, 14,
-                    e.kind == DcrGateway.KIND_EDITED && !last ? 0xFFB5BAC1 : TEXT, false);
+                    e.kind == DcrGateway.KIND_EDITED && !last ? TEXT2 : TEXT, false);
             body.setLineSpacing(0, 1.12f);
             body.setTextIsSelectable(false);
             if (!(e.kind == DcrGateway.KIND_EDITED && n > 1)) body.setPadding(0, dp(a, 6), 0, 0);
@@ -186,6 +186,10 @@ final class DcrScreens {
         }
         if (e.attachments != null && !e.attachments.isEmpty()) {
             for (String u : e.attachments) {
+                if (u.startsWith("/")) {
+                    if (new java.io.File(u).exists()) card.addView(DcrViewer.attachment(a, u), lpMargins(-2, -2, 0, dp(a, 8), 0, 0));
+                    continue;
+                }
                 TextView at = text(a, "📎 " + u, 12, BLURPLE, false);
                 at.setSingleLine(true);
                 at.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -261,7 +265,7 @@ final class DcrScreens {
 
     /* ================================== активность ================================== */
 
-    private static EditText field(Context c, String hint, String value) {
+    static EditText field(Context c, String hint, String value) {
         EditText e = new EditText(c);
         e.setHint(hint);
         e.setText(value);
@@ -284,7 +288,7 @@ final class DcrScreens {
         return v;
     }
 
-    private static final class Watch implements android.text.TextWatcher {
+    static final class Watch implements android.text.TextWatcher {
         private final Runnable r;
         Watch(Runnable r) { this.r = r; }
         @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
@@ -447,7 +451,7 @@ final class DcrScreens {
         timer.setOnChange(on -> preview.run());
         body.addView(group(a, tr.root), gap(a, 12));
 
-        LinearLayout apply = bigButton(a, IconView.CHECK, "Показать в профиле", BLURPLE, Color.WHITE);
+        LinearLayout apply = bigButton(a, IconView.CHECK, "Показать в профиле", SEL, Color.WHITE);
         body.addView(apply, gap(a, 8));
         LinearLayout off = bigButton(a, IconView.CLOSE, "Убрать активность", CHIP, TEXT);
         body.addView(off, gap(a, 8));
@@ -596,7 +600,7 @@ final class DcrScreens {
         body.addView(section(a, "Discord", false));
         TextView gw = mono(a);
         body.addView(box(a, gw));
-        f.updaters.add(() -> gw.setText(DcrEngine.diagnostics() + "\n" + DcrGateway.diagnostics().trim()));
+        f.updaters.add(() -> gw.setText(DcrEngine.diagnostics() + "\n" + DcrGateway.diagnostics().trim() + "\n" + DcrSpeaking.diagnostics() + "\n" + DcrAutoWatch.diagnostics()));
 
         body.addView(section(a, "Подключение без VPN", false));
         TextView net = mono(a);
@@ -631,7 +635,7 @@ final class DcrScreens {
         onTap(cp, v -> {
             StringBuilder sb = new StringBuilder();
             sb.append("klounnii · Discord ").append(buildStamp(a)).append("\n\n");
-            sb.append(audio.getText()).append("\n\n").append(DcrEngine.diagnostics()).append("\n").append(DcrGateway.diagnostics()).append("\n\n");
+            sb.append(audio.getText()).append("\n\n").append(DcrEngine.diagnostics()).append("\n").append(DcrGateway.diagnostics()).append("\n").append(DcrSpeaking.diagnostics()).append("\n").append(DcrAutoWatch.diagnostics()).append("\n\n");
             sb.append("Без VPN: ").append(DcrNet.diagnostics()).append("\n\nВылеты:\n").append(DcrCrash.text()).append("\n\n");
             for (String s : DcrLog.snapshot()) sb.append(s).append('\n');
             copy(a, "klounnii diagnostics", sb.toString());
@@ -640,7 +644,7 @@ final class DcrScreens {
     }
 
     private static TextView mono(Context c) {
-        TextView t = text(c, "", 12, 0xFFB5BAC1, false);
+        TextView t = text(c, "", 12, TEXT2, false);
         t.setTypeface(Typeface.MONOSPACE);
         t.setLineSpacing(0, 1.2f);
         t.setTextIsSelectable(true);
