@@ -57,6 +57,7 @@ final class DcrAiUi {
 
         /* голоса */
         List<TextView> tiles = new ArrayList<>();
+        final int[] shown = new int[DcrAiVoice.VOICES.length];     // 0 — ещё не рисовали, 1 обычная, 2 ждёт, 3 выбрана
         for (int female = 1; female >= 0; female--) {
             body.addView(section(a, female == 1 ? "Женские" : "Мужские", false));
             LinearLayout row = null;
@@ -155,7 +156,7 @@ final class DcrAiUi {
             live.setVisibility(cur >= 0 ? View.VISIBLE : View.GONE);
             off.setVisibility(cur >= 0 ? View.VISIBLE : View.GONE);
             if (cur >= 0) set(liveText, liveLine(cur));
-            for (TextView x : tiles) style(a, x, cur, pend);
+            for (TextView x : tiles) style(a, x, cur, pend, shown);
         });
         f.show();
     }
@@ -176,22 +177,21 @@ final class DcrAiUi {
 
     private static void set(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
 
-    private static void style(Activity a, TextView t, int cur, int pend) {
+    private static void style(Activity a, TextView t, int cur, int pend, int[] shown) {
         int i = (Integer) t.getTag();
-        int st = i == cur ? 2 : i == pend ? 1 : 0;
-        Object old = t.getTag(android.R.id.text1);
-        if (old != null && (Integer) old == st) return;
-        t.setTag(android.R.id.text1, st);
+        int st = i == cur ? 3 : i == pend ? 2 : 1;
+        if (shown[i] == st) return;
+        shown[i] = st;
         int accent = DcrAiVoice.female(i) ? PINK : BLUE;
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(DcrAiVoice.name(i));
         int from = b.length();
         b.append("\n").append(DcrAiVoice.VOICES[i][3]).append(" Гц");
         b.setSpan(new android.text.style.RelativeSizeSpan(0.73f), from, b.length(), 0);
-        b.setSpan(new android.text.style.ForegroundColorSpan(st == 2 ? 0xD9FFFFFF : TEXT3), from, b.length(), 0);
+        b.setSpan(new android.text.style.ForegroundColorSpan(st == 3 ? 0xD9FFFFFF : TEXT3), from, b.length(), 0);
         t.setText(b);
-        t.setTextColor(st == 2 ? Color.WHITE : TEXT);
-        t.setBackground(pressable(st == 2 ? round(accent, dp(a, 14))
-                : roundStroke(SURFACE, dp(a, 14), dp(a, 1), st == 1 ? accent : 0x17FFFFFF), dp(a, 14)));
+        t.setTextColor(st == 3 ? Color.WHITE : TEXT);
+        t.setBackground(pressable(st == 3 ? round(accent, dp(a, 14))
+                : roundStroke(SURFACE, dp(a, 14), dp(a, 1), st == 2 ? accent : 0x17FFFFFF), dp(a, 14)));
     }
 
     private static LinearLayout card(Activity a) {
