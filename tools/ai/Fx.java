@@ -30,7 +30,7 @@ public class Fx {
                 System.arraycopy(x, i, b, 0, 480);
                 fx.configure(p, 48000);
                 fx.processInterleaved(b, 480, 1, true, null, 0, false, 0.85f);
-                for (float v : b) o.putShort((short) (Math.max(-1, Math.min(1, v)) * 32767));
+                for (float y : b) o.putShort((short) (Math.max(-1, Math.min(1, y)) * 32767));
             }
             System.out.printf("%2d load %.1f%%%n", p, (System.nanoTime() - t) / 1e7 / (n / 48000.0));
             Files.write(Paths.get(a[1] + tag + ".wav"), o.array());

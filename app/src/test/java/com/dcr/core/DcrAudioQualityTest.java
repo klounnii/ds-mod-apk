@@ -133,7 +133,10 @@ public class DcrAudioQualityTest {
     /* ---------------- голоса ---------------- */
 
     /** Синтетическая речь: 120 Гц с интонацией, форманты «а», слоги с паузами, немного шума. */
-    private static float[] speech(double f0, int sec) {
+    private static float[] speech(double f0, int sec) { return speech(f0, sec, 0); }
+
+    /** accent — во сколько раз (сверх 1) подскакивает тон на ударных слогах, пятая часть времени. */
+    private static float[] speech(double f0, int sec, double accent) {
         int n = 48000 * sec;
         float[] x = new float[n];
         Random rnd = new Random(3);
@@ -142,6 +145,7 @@ public class DcrAudioQualityTest {
         double[] fr = {750, 1250, 2600}, bw = {90, 110, 160}, amp = {1, 0.6, 0.35};
         for (int i = 0; i < n; i++) {
             double t = i / 48000.0, f = f0 * (1 + 0.08 * Math.sin(2 * Math.PI * 0.7 * t));
+            if (t % 1.5 < 0.3) f *= 1 + accent;
             ph += f / 48000;
             double e = 0;
             if (ph >= 1) { ph -= 1; e = 1; }
@@ -184,6 +188,18 @@ public class DcrAudioQualityTest {
         }
         for (int lag = 91; lag < 999; lag++) if (cs[lag] > bc * 0.93 && cs[lag] >= cs[lag - 1] && cs[lag] >= cs[lag + 1]) { bl = lag; break; }
         return new double[]{48000.0 / bl, bc};
+    }
+
+    /** Высокие ударные слоги не должны сдвигать «обычный тон»: иначе «Женский» на мужском голосе недотягивает. */
+    @Test
+    public void habitualPitchIgnoresAccents() {
+        for (double f0 : new double[]{95, 115, 190}) {
+            DcrVoiceFx.Psola p = new DcrVoiceFx.Psola();
+            p.reset(48000);
+            for (float v : speech(f0, 6, 0.7)) p.step(48000, v, 1.5f, 1.1f);
+            System.out.printf("обычный тон %.0f -> %.0f%n", f0, p.f0Avg);
+            assertEquals(f0, p.f0Avg, f0 * 0.08);
+        }
     }
 
     @Test

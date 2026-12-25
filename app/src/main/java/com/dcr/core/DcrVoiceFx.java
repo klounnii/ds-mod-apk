@@ -148,7 +148,7 @@ public final class DcrVoiceFx {
         long inN, decN;
         double synNext, anaMark;
         float period, voiced, lp1, lp2, f0Avg, jitter, shimmer;
-        int hopCount, delay, rng;
+        int hopCount, delay, rng, f0N;
 
         void reset(double sr) {
             java.util.Arrays.fill(in, 0f);
@@ -158,7 +158,7 @@ public final class DcrVoiceFx {
             synNext = 0; anaMark = 0;
             voiced = 0; wasVoiced = false; lp1 = 0; lp2 = 0; hopCount = 0;
             delay = (int) (sr * (0.036 + LOOKAHEAD));
-            f0Avg = 0; jitter = 0; shimmer = 0; rng = 0x2545F491;
+            f0Avg = 0; f0N = 0; jitter = 0; shimmer = 0; rng = 0x2545F491;
             period = (float) (sr / 140.0);
         }
 
@@ -226,9 +226,16 @@ public final class DcrVoiceFx {
             float T = (pick + off) * 4f;
             float rel = Math.abs(T - period) / period;
             period = rel < 0.25f ? 0.6f * period + 0.4f * T : T;
-            // обычный тон говорящего (память ~2 c): любой голос приходит к одной цели
-            float f0 = (float) (sr / period);
-            if (voiced > 0.6f && f0 > 70f && f0 < 400f) f0Avg = f0Avg <= 0f ? f0 : f0Avg + 0.004f * (f0 - f0Avg);
+            // обычный тон говорящего: любой голос приходит к одной цели. Это медиана, а не среднее —
+            // высокие ударные слоги и ошибки на октаву тянули среднее вверх, и «женский» выходил на 40 Гц ниже нужного
+            float f0 = (float) (sr / T);
+            if (best > 0.7f && f0 > 65f && f0 < 400f) {
+                if (f0Avg <= 0f) f0Avg = f0;
+                float k = f0N < 120 ? 0.02f - 0.00014f * f0N : 0.002f;
+                f0N++;
+                float d = (f0 - f0Avg) / (0.06f * f0Avg);
+                f0Avg *= 1f + k * Math.max(-1f, Math.min(1f, d));
+            }
         }
 
         private boolean wasVoiced;
@@ -797,7 +804,7 @@ public final class DcrVoiceFx {
                     float eq = eq2.step(eq1.step(psola.step(sampleRate, s[i], giant, 0.75f)));
                     lpState = 0.65f * lpState + 0.35f * delayRead(dTap);
                     delayWrite(eq + 0.28f * lpState);
-                    s[i] = clamp(tanh(eq * 1.25f + lpState * 0.32f));
+                    s[i] = clamp(tanh(eq * 1.25f + lpState * 0.24f));
                 }
                 break;
             }
