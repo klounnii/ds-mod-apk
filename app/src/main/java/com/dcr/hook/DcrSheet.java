@@ -50,6 +50,9 @@ final class DcrSheet {
     static final Handler main = new Handler(Looper.getMainLooper());
     private static int lastTab;
     private static Dialog openMain;
+    private static long openMainAt;
+    /** Все показанные шторки: вместе со своим экраном Discord они обязаны закрыться. */
+    private static final List<Frame> shownFrames = new ArrayList<>();
     private static Runnable soundsChanged;
 
     static String fxName(int p) {
@@ -70,7 +73,7 @@ final class DcrSheet {
         final List<Runnable> updaters = new ArrayList<>();
         private final Runnable ticker;
         private final int maxScrollH;
-        private boolean closing;
+        private boolean closing, finished;
         private Runnable afterClose;
 
         Frame(Activity a, View tile, String title, String subtitle) {
@@ -207,8 +210,10 @@ final class DcrSheet {
                 dialog.show();
             } catch (Throwable t) {
                 DcrLog.e("sheet show", t);
+                kill();
                 return;
             }
+            shownFrames.add(this);
             if (w != null) w.setLayout(-1, -1);
             runUpdaters();
             main.postDelayed(ticker, 500);
@@ -223,6 +228,34 @@ final class DcrSheet {
                     return true;
                 }
             });
+            // первый кадр мог не прийти (экран ещё не нарисован): невидимая шторка перехватывала бы все нажатия
+            main.postDelayed(() -> {
+                if (closing || finished || sheet.getVisibility() == View.VISIBLE) return;
+                sheet.setTranslationY(0);
+                sheet.setVisibility(View.VISIBLE);
+                scrim.setAlpha(1f);
+            }, 900);
+        }
+
+        /** Убрать окно сразу, без анимации. */
+        void kill() {
+            closing = true;
+            sheet.animate().cancel();
+            finish();
+        }
+
+        private void finish() {
+            if (finished) return;
+            finished = true;
+            shownFrames.remove(this);
+            try {
+                dialog.dismiss();
+            } catch (Throwable ignored) {
+                // окно уже снято
+            }
+            Runnable next = afterClose;
+            afterClose = null;
+            if (next != null && !activity.isFinishing() && !activity.isDestroyed()) next.run();
         }
 
         /** Плавно убрать шторку вниз (как в iOS) и закрыть окно. */
@@ -246,18 +279,13 @@ final class DcrSheet {
             float dist = Math.max(1, offscreen() - sheet.getTranslationY());
             long dur = vy > 0 ? (long) Math.max(140, Math.min(300, dist / vy * 1000f)) : 300;
             sheet.animate().translationY(offscreen()).setDuration(dur)
-                    .setInterpolator(vy > 0 ? EASE_OUT : EASE_IN).withEndAction(() -> {
-                        try {
-                            dialog.dismiss();
-                        } catch (Throwable ignored) {
-                            // окно уже снято
-                        }
-                        if (afterClose != null) afterClose.run();
-                    }).start();
+                    .setInterpolator(vy > 0 ? EASE_OUT : EASE_IN).withEndAction(this::finish).start();
             scrim.animate().alpha(0f).setDuration(dur).setInterpolator(EASE).start();
+            main.postDelayed(this::finish, dur + 250);      // анимацию могли прервать
         }
 
         void dragTo(float dy) {
+            if (closing) return;
             float ty = dy >= 0 ? dy : -rubber(-dy);
             sheet.setTranslationY(ty);
             scrim.setAlpha(1f - Math.max(0f, Math.min(1f, ty / Math.max(1, sheet.getHeight()))) * 0.9f);
@@ -269,6 +297,7 @@ final class DcrSheet {
         }
 
         void release(float vy) {
+            if (closing) return;
             float ty = sheet.getTranslationY();
             if (ty > sheet.getHeight() * 0.28f || vy > dp(activity, 900)) {
                 closeWithVelocity(Math.max(vy, dp(activity, 900)));
@@ -326,7 +355,7 @@ final class DcrSheet {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     startY = e.getRawY();
-                    f.sheet.animate().cancel();
+                    if (!f.closing) f.sheet.animate().cancel();
                     vt = android.view.VelocityTracker.obtain();
                     track(e);
                     return true;
@@ -464,7 +493,7 @@ final class DcrSheet {
         else Toast.makeText(c, s, Toast.LENGTH_SHORT).show();
     }
 
-    static boolean isOpen() { return openMain != null && openMain.isShowing(); }
+    static boolean isOpen() { return !shownFrames.isEmpty(); }
 
     /** Окно с одной строкой ввода. */
     static void prompt(Activity a, String title, String sub, String initial, String hint, String action, java.util.function.Consumer<String> ok) {
@@ -616,7 +645,32 @@ final class DcrSheet {
 
     static void show(Activity a) {
         if (a == null || a.isFinishing()) return;
-        if (openMain != null && openMain.isShowing()) return;
+        if (openMain != null) {
+            // до кнопки дотянулись — значит, прежнее меню на экране не видно, что бы ни говорил Dialog
+            if (openMain.isShowing() && android.os.SystemClock.uptimeMillis() - openMainAt < 500) return;
+            for (Frame f : new ArrayList<>(shownFrames)) f.kill();
+            try {
+                openMain.dismiss();
+            } catch (Throwable ignored) {
+                // окно уже снято
+            }
+            openMain = null;
+        }
+        try {
+            open(a);
+        } catch (Throwable t) {
+            DcrLog.e("меню", t);
+            openMain = null;
+            Toast.makeText(a, "Меню не открылось: " + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Экран Discord закрыт: его шторки система уже сняла, а Dialog об этом не знает. */
+    static void forget(Activity a) {
+        for (Frame f : new ArrayList<>(shownFrames)) if (f.activity == a) f.kill();
+    }
+
+    private static void open(Activity a) {
         FrameLayout logo = new FrameLayout(a);
         logo.setBackground(roundStroke(0xFF18181D, dp(a, 14), dp(a, 1), 0x14FFFFFF));
         IconView face = new IconView(a, IconView.LOGO, Color.WHITE);
@@ -625,6 +679,7 @@ final class DcrSheet {
         logo.setLayoutParams(lp(dp(a, 44), dp(a, 44)));
         Frame f = new Frame(a, logo, "klounnii", "запись · голос · звуки · логи");
         openMain = f.dialog;
+        openMainAt = android.os.SystemClock.uptimeMillis();
 
         String[] names = {"Запись", "Голос", "Звуки", "Ещё"};
         int[] icons = {IconView.RECORD, IconView.WAVE, IconView.NOTE, IconView.MORE};

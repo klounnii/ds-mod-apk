@@ -304,6 +304,8 @@ final class DcrScreens {
         private final ImageView pic;
         private String shown, asked;
         private long start;
+        /** Что вышло со своей картинкой: null — ссылка пустая или ещё проверяется. */
+        java.util.function.Consumer<DcrGames.Pic> onOwn = p -> { };
 
         ActivityCard(Context c) {
             root = vbox(c);
@@ -353,11 +355,12 @@ final class DcrScreens {
             String want = type + "|" + n.toLowerCase(Locale.ROOT) + "|" + image;
             if (want.equals(asked)) return;
             asked = want;
+            onOwn.accept(null);
             if (tile.getChildAt(0) != pic) placeholder(icon);
             // не дёргаем сеть на каждую букву
             tile.postDelayed(() -> {
                 if (!want.equals(asked)) return;
-                if (image.startsWith("http")) load(want, image, icon);
+                if (!image.isEmpty()) loadOwn(want, image, icon);
                 else DcrActivity.defaultPicture(type, n, (app, url) -> {
                     if (want.equals(asked)) load(want, url, icon);
                 });
@@ -379,16 +382,30 @@ final class DcrScreens {
             tile.addView(new IconView(c, icon, 0xFFEDEDF0), new FrameLayout.LayoutParams(dp(c, 28), dp(c, 28), Gravity.CENTER));
         }
 
+        private void loadOwn(String want, String link, int icon) {
+            if (link.startsWith("mp:")) { placeholder(icon); return; }
+            DcrGames.check(link, p -> {
+                if (!want.equals(asked)) return;
+                onOwn.accept(p);
+                if (p.bitmap == null) placeholder(icon);
+                else put(link, p.bitmap);
+            });
+        }
+
+        private void put(String url, android.graphics.Bitmap b) {
+            shown = url;
+            pic.setImageBitmap(b);
+            tile.removeAllViews();
+            tile.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+        }
+
         private void load(String want, String url, int icon) {
             if (url == null) { placeholder(icon); return; }
             if (url.equals(shown)) return;
             DcrGames.picture(url, b -> {
                 if (!want.equals(asked)) return;
-                if (b == null) { placeholder(icon); return; }
-                shown = url;
-                pic.setImageBitmap(b);
-                tile.removeAllViews();
-                tile.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+                if (b == null) placeholder(icon);
+                else put(url, b);
             });
         }
     }
@@ -444,7 +461,20 @@ final class DcrScreens {
         paste.setPadding(dp(a, 14), dp(a, 12), dp(a, 14), dp(a, 12));
         paste.setBackground(pressable(roundStroke(CHIP, dp(a, 14), dp(a, 1), CARD_STROKE), dp(a, 14)));
         picRow.addView(paste, lpMargins(-2, -2, dp(a, 8), 0, 0, 0));
-        body.addView(caption(c, "КАРТИНКА (ссылка; пусто — подставится сама)", picRow), gap(a, 10));
+        View picBlock = caption(c, "КАРТИНКА (ссылка; пусто — подставится сама)", picRow);
+        TextView picNote = text(c, "", 12, FAINT, true);
+        picNote.setPadding(dp(a, 4), dp(a, 6), dp(a, 4), 0);
+        picNote.setVisibility(View.GONE);
+        ((LinearLayout) picBlock).addView(picNote);
+        body.addView(picBlock, gap(a, 10));
+        card.onOwn = p -> {
+            boolean own = image.getText().toString().trim().length() > 0;
+            picNote.setVisibility(own ? View.VISIBLE : View.GONE);
+            if (!own) return;
+            picNote.setText(p == null ? "Проверяю ссылку…" : p.problem != null ? "Не подойдёт: " + p.problem
+                    : p.bitmap == null ? "С телефона не открылась, но Discord попробует" : "Картинка подходит");
+            picNote.setTextColor(p == null ? FAINT : p.problem != null ? RED : p.bitmap == null ? YELLOW : GREEN);
+        };
         body.addView(caption(c, "ID ПРИЛОЖЕНИЯ DISCORD", appId), gap(a, 10));
 
         ListRow tr = listRow(a, IconView.HISTORY, YELLOW, "Показывать время", "«прошло 12:34» в профиле", timer);
@@ -483,9 +513,11 @@ final class DcrScreens {
         onTap(paste, v -> {
             ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData cd = cm != null ? cm.getPrimaryClip() : null;
-            String s = cd != null && cd.getItemCount() > 0 ? String.valueOf(cd.getItemAt(0).coerceToText(a)).trim() : "";
-            if (s.startsWith("http")) image.setText(s);
-            else DcrSheet.toast(a, "В буфере нет ссылки на картинку");
+            ClipData.Item it = cd != null && cd.getItemCount() > 0 ? cd.getItemAt(0) : null;
+            CharSequence raw = it == null ? null : it.getText() != null ? it.getText() : it.getUri() != null ? it.getUri().toString() : null;
+            String s = raw == null ? null : DcrPicLink.find(raw.toString());
+            if (s != null) image.setText(DcrPicLink.clean(s));
+            else DcrSheet.toast(a, it != null && it.getUri() != null ? "Скопирована сама картинка, а нужна ссылка на неё" : "В буфере нет ссылки на картинку");
         });
         f.updaters.add(card::tick);
         preview.run();
@@ -519,8 +551,8 @@ final class DcrScreens {
             }
             body.addView(flow, gap(a, 4));
         }
-        body.addView(hint(a, "Тап по заготовке сразу показывает её. Иконка игры или сайта подставляется сама. Своя картинка: в браузере "
-                + "удержи её → «Скопировать адрес картинки» и нажми «Вставить». Фото из галереи сначала отправь себе "
+        body.addView(hint(a, "Тап по заготовке сразу показывает её. Иконка игры или сайта подставляется сама. Своя картинка: скопируй ссылку "
+                + "на неё или на страницу, где она есть, и нажми «Вставить». Фото из галереи сначала отправь себе "
                 + "в Discord и скопируй ссылку на него. Активность держится, пока Discord открыт; себя в мобильном Discord ты можешь не видеть."));
         f.show();
     }

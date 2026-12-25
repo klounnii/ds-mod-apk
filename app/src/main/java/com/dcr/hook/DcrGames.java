@@ -205,28 +205,93 @@ final class DcrGames {
         return o.toByteArray();
     }
 
-    /** Картинка для предпросмотра (до 8 МБ), cb(null) — не картинка. */
-    static void picture(String url, Consumer<Bitmap> cb) {
+    /** Что оказалось по ссылке. */
+    static final class Pic {
+        final String url;           // ссылка на саму картинку: у страницы сайта берём её обложку
+        final Bitmap bitmap;        // null — телефон не смог её открыть
+        final String problem;       // null — ссылку можно отдавать Discord
+
+        Pic(String url, Bitmap bitmap, String problem) {
+            this.url = url;
+            this.bitmap = bitmap;
+            this.problem = problem;
+        }
+    }
+
+    private static final Map<String, Pic> checked = new java.util.LinkedHashMap<String, Pic>(8, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Pic> e) { return size() > 6; }
+    };
+
+    /** Открывает ссылку и находит в ней картинку; cb — в главном потоке. */
+    static void check(String link, Consumer<Pic> cb) {
         pics.execute(() -> {
-            Bitmap b = null;
-            try {
-                HttpURLConnection c = open(url);
-                try (InputStream in = c.getInputStream()) {
-                    byte[] d = bytes(in);
-                    BitmapFactory.Options op = new BitmapFactory.Options();
-                    op.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(d, 0, d.length, op);
-                    op.inSampleSize = Math.max(1, Math.max(op.outWidth, op.outHeight) / 512);
-                    op.inJustDecodeBounds = false;
-                    b = BitmapFactory.decodeByteArray(d, 0, d.length, op);
-                } finally {
-                    c.disconnect();
-                }
-            } catch (Throwable ignored) {
-                // покажем значок вместо картинки
+            Pic p;
+            synchronized (checked) { p = checked.get(link); }
+            if (p == null) {
+                p = fetch(DcrPicLink.clean(link), true);
+                if (p.bitmap != null) synchronized (checked) { checked.put(link, p); }
             }
-            Bitmap res = b;
+            Pic res = p;
             DcrSheet.main.post(() -> cb.accept(res));
         });
+    }
+
+    private static Pic fetch(String url, boolean page) {
+        if (!url.startsWith("https://")) return new Pic(url, null, "нужна ссылка, начинающаяся с https://");
+        try {
+            HttpURLConnection c = open(url);
+            c.setRequestProperty("Accept", "image/png,image/jpeg,image/webp,image/*;q=0.9,text/html;q=0.8,*/*;q=0.5");
+            try {
+                int code = c.getResponseCode();
+                if (code == 404 || code == 410) return new Pic(url, null, "по этой ссылке ничего нет");
+                if (code >= 400) return new Pic(url, null, page ? null : "сайт не отдаёт картинку");   // телефон не пустили — вдруг пустят Discord
+                String type = String.valueOf(c.getContentType()).toLowerCase(Locale.ROOT);
+                byte[] d;
+                try (InputStream in = c.getInputStream()) { d = bytes(in); }
+                Bitmap b = decode(d);
+                if (b != null) return new Pic(url, b, null);
+                if (page && (type.contains("html") || type.contains("null"))) {
+                    String cover = DcrPicLink.cover(new String(d, 0, Math.min(d.length, 1 << 20), StandardCharsets.UTF_8), c.getURL().toString());
+                    if (cover != null) {
+                        Pic p = fetch(cover, false);
+                        if (p.problem == null) return p;
+                    }
+                }
+                return new Pic(url, null, "это ссылка на страницу, а не на картинку");
+            } finally {
+                c.disconnect();
+            }
+        } catch (java.net.MalformedURLException | IllegalArgumentException | java.net.UnknownHostException e) {
+            return new Pic(url, null, e instanceof java.net.UnknownHostException && !online() ? "нет интернета" : "такого сайта нет");
+        } catch (OutOfMemoryError e) {
+            return new Pic(url, null, "картинка слишком большая");
+        } catch (Throwable t) {
+            DcrLog.i("картинка: " + t.getClass().getSimpleName());
+            return new Pic(url, null, null);        // сайт закрыт для телефона (провайдер, блокировка): у Discord может открыться
+        }
+    }
+
+    private static boolean online() {
+        try {
+            return java.net.InetAddress.getByName("discord.com") != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static Bitmap decode(byte[] d) {
+        BitmapFactory.Options op = new BitmapFactory.Options();
+        op.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(d, 0, d.length, op);
+        if (op.outWidth <= 0 || op.outHeight <= 0) return null;
+        op.inSampleSize = 1;
+        while (Math.max(op.outWidth, op.outHeight) / op.inSampleSize > 640) op.inSampleSize *= 2;
+        op.inJustDecodeBounds = false;
+        return BitmapFactory.decodeByteArray(d, 0, d.length, op);
+    }
+
+    /** Картинка для предпросмотра, cb(null) — не картинка. */
+    static void picture(String url, Consumer<Bitmap> cb) {
+        check(url, p -> cb.accept(p.bitmap));
     }
 }

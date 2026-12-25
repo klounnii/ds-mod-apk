@@ -97,7 +97,14 @@ final class DcrUi {
 
     static void onTap(View v, View.OnClickListener l) {
         pressFx(v);
-        v.setOnClickListener(l);
+        v.setOnClickListener(x -> {
+            try {
+                l.onClick(x);
+            } catch (Throwable t) {         // ошибка в меню мода не должна закрывать Discord
+                DcrLog.e("нажатие", t);
+                DcrBanner.show(IconView.CLOSE, RED, "Не получилось открыть", String.valueOf(t.getMessage()));
+            }
+        });
     }
 
     static TextView text(Context c, String s, float sp, int color, boolean bold) {

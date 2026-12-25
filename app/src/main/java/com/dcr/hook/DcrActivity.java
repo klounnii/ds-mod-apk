@@ -55,6 +55,7 @@ final class DcrActivity {
         String n = trim(name, 128);
         if (n.length() < 2) return "Название — минимум 2 символа.";
         String u = trim(url, 512);
+        if (!u.isEmpty() && !u.startsWith("http")) u = "https://" + u;
         if (type == STREAMING && !(u.contains("twitch.tv/") || u.contains("youtube.com/") || u.contains("youtu.be/"))) {
             return "Для «Стримит» нужна ссылка на Twitch или YouTube.";
         }
@@ -66,7 +67,10 @@ final class DcrActivity {
         DcrPrefs.putString("act_state", trim(state, 128));
         DcrPrefs.putString("act_url", u);
         DcrPrefs.putBool("act_timer", timer);
-        DcrPrefs.putString("act_image", trim(image, 1024));
+        String link = trim(image, 4096);
+        if (!link.isEmpty() && !link.startsWith("mp:")) link = DcrPicLink.clean(link);
+        DcrPrefs.putString("act_image", link);
+        tries = 0;
         DcrPrefs.putString("act_app", trim(appId, 24).replaceAll("[^0-9]", ""));
         if (!same || startedAt() <= 0) DcrPrefs.putLong("act_started", System.currentTimeMillis());
         String msg = send();
@@ -93,8 +97,8 @@ final class DcrActivity {
             JSONObject a = new JSONObject();
             a.put("name", name());
             a.put("type", type());
-            if (!details().isEmpty()) a.put("details", details());
-            if (!state().isEmpty()) a.put("state", state());
+            if (!details().isEmpty()) a.put("details", atLeast2(details()));
+            if (!state().isEmpty()) a.put("state", atLeast2(state()));
             if (type() == STREAMING && !url().isEmpty()) a.put("url", url());
             if (timer() && startedAt() > 0) a.put("timestamps", new JSONObject().put("start", startedAt()));
             if (resolved()) {
@@ -109,7 +113,12 @@ final class DcrActivity {
         }
     }
 
+    /** Строку из одного символа Discord не показывает. */
+    private static String atLeast2(String s) { return s.length() < 2 ? s + "\u2800" : s; }
+
     /* ------------------------------ картинка ------------------------------ */
+
+    private static int tries;
 
     /** Кому сообщить итог по картинке (открытый экран «Активность»). */
     static volatile java.util.function.Consumer<String> onImage;
@@ -141,27 +150,44 @@ final class DcrActivity {
     /** Находит приложение и превращает ссылку в картинку, которую Discord показывает всем. */
     private static void resolveImage() {
         String key = imageKey(), own = image(), userApp = appId();
+        if (!own.isEmpty() && !own.startsWith("mp:")) {
+            // сначала убеждаемся, что по ссылке картинка: иначе в профиле висел бы пустой квадрат
+            DcrGames.check(own, p -> {
+                if (!key.equals(imageKey())) return;
+                String bad = p.problem != null ? p.problem
+                        : p.url.length() > 256 ? "ссылка длиннее 256 символов, Discord такую не берёт" : null;
+                if (bad != null) {
+                    DcrPrefs.putString("act_image", "");        // плохая ссылка не остаётся до следующего запуска
+                    say("Картинка не подошла: " + bad + ". Пока стоит обычная.");
+                    if (!resolved()) resolveImage();
+                } else {
+                    DcrGames.any(any -> upload(key, userApp, userApp.isEmpty() ? any : userApp, p.url, true));
+                }
+            });
+            return;
+        }
         defaultPicture(type(), name(), (gameApp, gamePic) -> {
             String app = !userApp.isEmpty() ? userApp : gameApp;
-            String pic = !own.isEmpty() ? own : gamePic;
+            String pic = own.startsWith("mp:") ? own : gamePic;
             if (pic == null) {
                 finish(key, app, null, app != null ? null
                         : "Своей картинки у «" + name() + "» в Discord нет — вставь ссылку на любую.");
             } else if (pic.startsWith("mp:")) {
                 finish(key, app, pic, "Картинка добавлена.");
-            } else if (!pic.startsWith("http")) {
-                finish(key, app, null, "Картинка — это ссылка, начинающаяся с https://");
-            } else if (pic.length() > 256) {
-                finish(key, app, null, "Ссылка длиннее 256 символов — Discord такую не берёт, нужна короче.");
             } else {
-                DcrGames.any(any -> upload(key, app, app != null ? app : any, pic, !own.isEmpty()));
+                DcrGames.any(any -> upload(key, app, app != null ? app : any, pic, false));
             }
         });
     }
 
     private static void upload(String key, String app, String via, String pic, boolean own) {
         if (via == null) {
-            finish(null, app, null, "Не удалось загрузить список игр Discord — проверь интернет и нажми ещё раз.");
+            again(key, app, "Не загрузился список игр Discord, пробую ещё раз сам.", "Не загрузился список игр Discord — проверь интернет.");
+            return;
+        }
+        if (!DcrRest.ready()) {
+            DcrRest.whenReady(() -> { if (enabled() && key.equals(imageKey())) resolveImage(); });
+            partial(key, app, "Картинка появится сама, как только Discord догрузится.");
             return;
         }
         String body = "{\"urls\":[" + JSONObject.quote(pic) + "]}";
@@ -172,15 +198,27 @@ final class DcrActivity {
             } catch (Throwable ignored) {
                 // не JSON — ниже скажем, что не вышло
             }
+            if (!key.equals(imageKey())) return;
             if (path != null && !path.isEmpty()) {
                 finish(key, app, "mp:" + path, own ? "Картинка добавлена." : "Картинка подставлена сама.");
-            } else if (status == 0) {
-                partial(key, app, "Для картинки Discord должен сначала сделать свой запрос — открой любой чат и нажми ещё раз.");
+            } else if (status <= 0 || status == 429 || status >= 500) {
+                again(key, app, "Discord пока не ответил про картинку, пробую ещё раз сам.", "Discord не отвечает — картинка не поставилась.");
             } else {
-                partial(key, app, status < 0 ? "Нет ответа от Discord — проверь интернет и нажми ещё раз."
-                        : "Discord не принял картинку (код " + status + "): проверь, что ссылка открывает именно картинку.");
+                partial(key, app, "Discord не принял картинку (код " + status + "). Возьми другую ссылку.");
             }
         });
+    }
+
+    /** Временная неудача: ещё две попытки, потом честный отказ. */
+    private static void again(String key, String app, String note, String last) {
+        boolean more = ++tries < 3;
+        partial(key, app, more ? note : last);
+        if (more) DcrSheet.main.postDelayed(() -> { if (enabled() && key.equals(imageKey())) resolveImage(); }, 8_000L * tries);
+    }
+
+    private static void say(String note) {
+        java.util.function.Consumer<String> l = onImage;
+        if (l != null) l.accept(note);
     }
 
     /** Картинки нет, но игра известна: Discord сам покажет её иконку по номеру приложения; потом попробуем ещё. */
@@ -196,8 +234,26 @@ final class DcrActivity {
             if (enabled()) DcrGateway.resendPresence();
         }
         DcrLog.i("активность: картинка " + (large != null ? "готова" : app != null ? "по номеру игры" : "не готова"));
-        java.util.function.Consumer<String> l = onImage;
-        if (l != null && note != null) l.accept(note);
+        if (note != null) say(note);
+    }
+
+    /* ------------------------- защита от обрывов ------------------------- */
+
+    private static long sentAt;
+    private static int drops;
+
+    static void sent() { sentAt = android.os.SystemClock.elapsedRealtime(); }
+
+    /** Discord закрыл соединение. Трижды подряд сразу после нашей активности — значит, она ему не нравится. */
+    static void socketClosed(int code) {
+        if (!enabled() || sentAt == 0 || code != 4001 && code != 4002) return;
+        if (android.os.SystemClock.elapsedRealtime() - sentAt > 4000) { drops = 0; return; }
+        sentAt = 0;
+        if (++drops < 3) return;
+        drops = 0;
+        DcrPrefs.putBool("act_on", false);
+        DcrLog.i("активность: выключена, Discord рвёт соединение");
+        DcrBanner.show(DcrUi.IconView.GAMEPAD, DcrUi.YELLOW, "Активность выключена", "Discord её не принял и обрывал связь");
     }
 
     /** Заготовки без своей иконки в каталоге Discord: {название, сайт, запрос в App Store, страна}. */

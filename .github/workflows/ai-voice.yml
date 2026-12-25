@@ -1,0 +1,78 @@
+name: AI voice bench
+
+# Прогоняет живую русскую речь через нейросетевые голоса и обычные войсмоды на настоящем ARM:
+# скорость, разборчивость, высота. Записи лежат в пре-релизе «ai-demo» — их можно послушать.
+on:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ 'tools/ai/**', 'app/src/main/cpp/**', 'app/src/main/java/com/dcr/core/DcrVoiceFx.java', '.github/workflows/ai-voice.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ai-voice
+  cancel-in-progress: true
+
+env:
+  MODEL_URL: https://huggingface.co/cstr/MeanVC2-GGUF/resolve/a3d8bd51a26ab7dc7c718d75d0934b1293013ed8/meanvc2-120ms-40ms-q8_0.gguf
+  MODEL_SHA: dffc404302b358fbd4260861107ed797cbfd0d671c952bafc13ff1187168bc86
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/cache@v4
+        with: { path: ~/ai, key: ai-models-1 }
+      - name: Model, speech
+        run: |
+          mkdir -p ~/ai/hf
+          python3 -m venv ~/venv && ~/venv/bin/pip -q install numpy piper-tts faster-whisper
+          [ -f ~/ai/model.gguf ] || curl -fsSL --retry 3 "$MODEL_URL" -o ~/ai/model.gguf
+          echo "$MODEL_SHA  $HOME/ai/model.gguf" | sha256sum -c
+          for v in dmitri ruslan irina; do
+            for e in onnx onnx.json; do
+              [ -f ~/ai/$v.$e ] || curl -fsSL --retry 3 "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v/medium/ru_RU-$v-medium.$e" -o ~/ai/$v.$e
+            done
+            ~/venv/bin/python -m piper -m ~/ai/$v.onnx -f $v-22.wav < tools/ai/text.txt
+          done
+          sudo apt-get install -yq sox >/dev/null
+          for v in dmitri ruslan irina; do sox $v-22.wav -r 16000 -b 16 -c 1 0-$v.wav gain -n -6; sox $v-22.wav -r 48000 -b 16 -c 1 48-$v.wav gain -n -6; done
+      - name: Build and run
+        run: |
+          F="-O3 -std=gnu11 -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math -freciprocal-math"
+          C=app/src/main/cpp
+          clang $F tools/ai/test_kernel.c -lm -o kernel && ./kernel
+          clang $F tools/ai/bench.c $C/DCRNeuralVC.c $C/DCRAIVoiceData.c -lm -o bench
+          clang $F -DNVC_PORTABLE tools/ai/bench.c $C/DCRNeuralVC.c $C/DCRAIVoiceData.c -lm -o bench-plain
+          lscpu | grep -i "model name"
+          mkdir -p out plain
+          taskset -c 1 ./bench ~/ai/model.gguf 0-dmitri.wav out/ai-dmitri-
+          taskset -c 2 ./bench ~/ai/model.gguf 0-ruslan.wav out/ai-ruslan- G01 G02 G03
+          echo "portable:"; taskset -c 1 ./bench-plain ~/ai/model.gguf 0-dmitri.wav plain/ai-dmitri- G01
+          ~/venv/bin/python - <<'PY'
+          import wave, numpy as np
+          a, b = (np.frombuffer(wave.open(f).readframes(10**9), np.int16).astype(float) for f in ('out/ai-dmitri-G01.wav', 'plain/ai-dmitri-G01.wav'))
+          print('fast vs portable: correlation %.6f' % np.corrcoef(a, b)[0, 1])
+          PY
+      - name: Classic voice mods
+        run: |
+          mkdir -p cls && javac -d cls app/src/main/java/com/dcr/core/*.java tools/ai/Fx.java
+          java -cp cls Fx 48-dmitri.wav out/fx-dmitri- && java -cp cls Fx 48-ruslan.wav out/fx-ruslan-
+      - name: Score
+        env: { HF_HOME: /home/runner/ai/hf }
+        run: ~/venv/bin/python tools/ai/score.py tools/ai/text.txt 0-dmitri.wav 0-ruslan.wav 0-irina.wav out/*.wav
+      - name: Publish
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp 0-*.wav out/ && sudo apt-get install -yq ffmpeg >/dev/null; cd out
+          for f in *.wav; do ffmpeg -v error -y -i $f -c:a aac -b:a 96k ${f%.wav}.m4a; done
+          gh release delete ai-demo --yes --cleanup-tag 2>/dev/null || true; sleep 5
+          gh release create ai-demo *.m4a *.wav --target "$GITHUB_SHA" --title "Voice samples (${GITHUB_SHA::7})" \
+            --notes "Примеры голосов мода: синтетическая речь, пропущенная через войсмоды." --prerelease --latest=false

@@ -53,8 +53,10 @@ final class DcrRest {
                         if ((Double) a[2] >= FIRST_ID) return;
                         // подходит только запрос с JSON-телом: у него полный набор заголовков
                         if (!(Boolean) hasKey.invoke(a[4], "string") || ((String) a[1]).contains("/auth/")) return;
-                        module = p.thisObject;
+                        boolean first = module == null;
                         headers = a[3];
+                        module = p.thisObject;
+                        if (first) DcrSheet.main.postDelayed(DcrRest::wake, 1500);
                     } catch (Throwable t) {
                         DcrLog.i("rest: " + t.getClass().getSimpleName());
                     }
@@ -66,6 +68,23 @@ final class DcrRest {
     }
 
     static boolean ready() { return module != null; }
+
+    private static Runnable waiting;
+
+    /** Выполнить в главном потоке, как только Discord сделает первый подходящий запрос. */
+    static synchronized void whenReady(Runnable r) {
+        waiting = r;
+        if (ready()) DcrSheet.main.post(DcrRest::wake);
+    }
+
+    private static void wake() {
+        Runnable r;
+        synchronized (DcrRest.class) {
+            r = waiting;
+            waiting = null;
+        }
+        if (r != null) r.run();
+    }
 
     /** cb вызывается в главном потоке; status 0 — запрос не ушёл. */
     static void post(String path, String json, Callback cb) {

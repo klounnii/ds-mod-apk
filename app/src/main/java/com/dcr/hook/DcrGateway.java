@@ -160,8 +160,16 @@ final class DcrGateway {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     try {
-                        if (p.args.length < 2 || !"websocketMessage".equals(p.args[0]) || p.args[1] == null) return;
+                        if (p.args.length < 2 || p.args[1] == null) return;
                         Object params = p.args[1];
+                        if ("websocketClosed".equals(p.args[0])) {
+                            if ((Boolean) hasKey.invoke(params, "id") && (Boolean) hasKey.invoke(params, "code")
+                                    && (Double) getDouble.invoke(params, "id") == gwSocketId) {
+                                DcrActivity.socketClosed(((Double) getDouble.invoke(params, "code")).intValue());
+                            }
+                            return;
+                        }
+                        if (!"websocketMessage".equals(p.args[0])) return;
                         if (!ctxHooked) hookModuleContext(p.thisObject);
                         if (!(Boolean) hasKey.invoke(params, "data")) return;
                         Object data = getString.invoke(params, "data");
@@ -1101,6 +1109,7 @@ final class DcrGateway {
         }
         out.put(mine);
         p.put("activities", out);
+        DcrActivity.sent();
         return true;
     }
 

@@ -86,6 +86,7 @@ public final class DcrOverlay {
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
             @Override public void onActivityDestroyed(Activity a) {
                 detachPill(a);
+                DcrSheet.forget(a);
                 if (current.get() == a) current = new WeakReference<>(null);
             }
         });
