@@ -127,7 +127,7 @@ final class DcrRecorderEngine {
      * где говорили, где было тихо. Повторяет DCRLevelTrack из iOS-версии.
      */
     private static final class LevelTrack {
-        static final int CAP = 46 * 60;          /* секунд истории (чуть больше максимума отката) */
+        static final int CAP = 6 * 3600 + 120;    /* секунд истории (чуть больше максимума отката) */
         private final byte[] sec = new byte[CAP];
         private long total;                       /* секунд записано с последнего сброса */
         private int accN;                         /* сэмплов в недописанной секунде */

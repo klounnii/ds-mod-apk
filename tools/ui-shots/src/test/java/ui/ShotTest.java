@@ -221,6 +221,7 @@ public class ShotTest {
     @Test
     public void shots() throws Exception {
         Activity a = Robolectric.buildActivity(Activity.class).setup().get();
+        call("com.dcr.hook.DcrPrefs", "init", new Class<?>[]{Context.class}, a.getApplication());
         String[] names = {"1_record", "2_voice", "3_sounds", "4_more"};
         for (int t = 0; t < 4; t++) {
             Dialog d = openSheet(a, t);

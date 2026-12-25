@@ -60,7 +60,16 @@ final class DcrReplayTimeline extends View {
 
     @Override
     protected void onMeasure(int w, int h) {
-        setMeasuredDimension(MeasureSpec.getSize(w), Math.round(overviewY + overviewH));
+        setMeasuredDimension(MeasureSpec.getSize(w), Math.round(tall ? overviewY + overviewH : waveH));
+    }
+
+    /** Место под обзорную полоску — только когда звонок не влезает в волну целиком. */
+    private boolean tall;
+
+    private void fitHeight() {
+        if (drag != DRAG_NONE || tall == zoomed()) return;
+        tall = zoomed();
+        requestLayout();
     }
 
     boolean dragging() { return drag != DRAG_NONE; }
@@ -88,6 +97,7 @@ final class DcrReplayTimeline extends View {
     /** Вызывать после изменения now/oldest/clip снаружи. */
     void refresh() {
         updateView();
+        fitHeight();
         invalidate();
     }
 
