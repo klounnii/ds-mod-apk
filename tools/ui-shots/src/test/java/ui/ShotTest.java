@@ -361,11 +361,15 @@ public class ShotTest {
         field(ai, "pending").setInt(null, -1);
         field(ai, "voice").setInt(null, 7);
         field(ai, "on").setBoolean(null, true);
-        shootLatest("22_ai_on", "com.dcr.hook.DcrAiUi", "show", a);
+        call("com.dcr.hook.DcrAiUi", "show", new Class<?>[]{Activity.class}, a);
+        idle(1500);
         d = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        shootSheet(d, "22_ai_on");
         java.util.ArrayList<View> named = new java.util.ArrayList<>();
         d.getWindow().getDecorView().findViewsWithText(named, "Нежная", View.FIND_VIEWS_WITH_TEXT);
         org.junit.Assert.assertTrue("плитки голосов пустые", named.size() >= 2);   // строка состояния и сама плитка
+        d.dismiss();
+        idle(500);
         d = openSheet(a, 1);
         shootSheet(d, "2_voice_ai");
         d.dismiss();
