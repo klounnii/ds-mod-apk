@@ -8,14 +8,36 @@ final class DcrPrefs {
     static final int[] REPLAY_STEPS = {1, 5, 10, 15, 30, 45};
 
     private static SharedPreferences sp;
+    private static volatile Context app;
+
+    static Context app() { return app; }
 
     private DcrPrefs() {}
 
+    /** Подстройка женских голосов: сдвиг тона в полутонах и тембр в процентах от обычного. */
+    static int femaleTone() { return getInt("fem_tone", 0); }
+    static int femaleTimbre() { return getInt("fem_timbre", 100); }
+
+    static void setFemaleTuning(int tone, int timbre) {
+        sp.edit().putInt("fem_tone", tone).putInt("fem_timbre", timbre).apply();
+        applyFemaleTuning();
+    }
+
+    private static void applyFemaleTuning() {
+        com.dcr.core.DcrVoiceFx.setFemaleTuning(femaleTone(), femaleTimbre() / 100f);
+    }
+
+    static void saveSoundpadVolume(int percent) { sp.edit().putInt("sp_volume", percent).apply(); }
+
     static synchronized void init(Context ctx) {
+        app = ctx.getApplicationContext();
         if (sp == null) sp = ctx.getApplicationContext().getSharedPreferences("dcr_prefs", Context.MODE_PRIVATE);
         DcrAudioHook.setVoiceFxPreset(getInt("fx_preset", 0));
         DcrAudioHook.setSoundpadReplaceMic(getBool("sp_replace", false));
         DcrAudioHook.setSoundpadLocalMonitor(getBool("sp_monitor", true));
+        DcrAudioHook.setSoundpadLoop(getBool("sp_loop", false));
+        DcrAudioHook.setSoundpadVolume(getInt("sp_volume", 100) / 100f);
+        applyFemaleTuning();
     }
 
     private static boolean getBool(String k, boolean def) {

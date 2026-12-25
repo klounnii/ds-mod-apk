@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -274,6 +275,120 @@ final class DcrScreens {
         return e;
     }
 
+    private static View caption(Context c, String title, View f) {
+        LinearLayout v = vbox(c);
+        TextView t = text(c, title, 11, FAINT, true);
+        t.setPadding(dp(c, 4), 0, 0, dp(c, 5));
+        v.addView(t);
+        v.addView(f, new LinearLayout.LayoutParams(-1, -2));
+        return v;
+    }
+
+    private static final class Watch implements android.text.TextWatcher {
+        private final Runnable r;
+        Watch(Runnable r) { this.r = r; }
+        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+        @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+        @Override public void afterTextChanged(android.text.Editable e) { r.run(); }
+    }
+
+    /** Живой предпросмотр карточки профиля, как в iOS. */
+    private static final class ActivityCard {
+        final LinearLayout root;
+        private final TextView head, name, details, state, time;
+        private final FrameLayout tile;
+        private final ImageView pic;
+        private String shown, asked;
+        private long start;
+
+        ActivityCard(Context c) {
+            root = vbox(c);
+            root.setBackground(roundStroke(0xFF0D0D10, dp(c, 18), dp(c, 1), CARD_STROKE));
+            root.setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 16));
+            head = text(c, "", 12, FAINT, true);
+            root.addView(head);
+            LinearLayout row = hbox(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            tile = new FrameLayout(c);
+            tile.setBackground(round(0xFF34343D, dp(c, 14)));
+            tile.setClipToOutline(true);
+            pic = new ImageView(c);
+            pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            row.addView(tile, lp(dp(c, 64), dp(c, 64)));
+            LinearLayout col = vbox(c);
+            col.setPadding(dp(c, 12), 0, 0, 0);
+            name = line(c, col, 16, TEXT, true);
+            details = line(c, col, 14, TEXT2, false);
+            state = line(c, col, 14, TEXT2, false);
+            time = line(c, col, 13, GREEN, true);
+            row.addView(col, weight(1));
+            root.addView(row, lpMargins(-1, -2, 0, dp(c, 10), 0, 0));
+            start = DcrActivity.enabled() && DcrActivity.startedAt() > 0 ? DcrActivity.startedAt() : System.currentTimeMillis();
+        }
+
+        private static TextView line(Context c, LinearLayout to, int size, int color, boolean bold) {
+            TextView t = text(c, "", size, color, bold);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            to.addView(t);
+            return t;
+        }
+
+        void update(int type, String n, String d, String s, String image, boolean timer) {
+            int icon = type == DcrActivity.LISTENING ? IconView.NOTE : type == DcrActivity.WATCHING ? IconView.PLAY
+                    : type == DcrActivity.STREAMING ? IconView.LIVE : type == DcrActivity.COMPETING ? IconView.STAR : IconView.GAMEPAD;
+            head.setText(type == DcrActivity.LISTENING ? "СЛУШАЕТ" : type == DcrActivity.WATCHING ? "СМОТРИТ"
+                    : type == DcrActivity.STREAMING ? "СТРИМИТ" : type == DcrActivity.COMPETING ? "СОРЕВНУЕТСЯ" : "ИГРАЕТ В ИГРУ");
+            name.setText(n.isEmpty() ? "Название" : n);
+            details.setText(d);
+            details.setVisibility(d.isEmpty() ? View.GONE : View.VISIBLE);
+            state.setText(s);
+            state.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+            time.setVisibility(timer ? View.VISIBLE : View.GONE);
+            tick();
+            String want = type + "|" + n.toLowerCase(Locale.ROOT) + "|" + image;
+            if (want.equals(asked)) return;
+            asked = want;
+            if (tile.getChildAt(0) != pic) placeholder(icon);
+            // не дёргаем сеть на каждую букву
+            tile.postDelayed(() -> {
+                if (!want.equals(asked)) return;
+                if (image.startsWith("http")) load(want, image, icon);
+                else DcrActivity.defaultPicture(type, n, (app, url) -> {
+                    if (want.equals(asked)) load(want, url, icon);
+                });
+            }, 350);
+        }
+
+        void restart() { if (DcrActivity.startedAt() > 0) start = DcrActivity.startedAt(); }
+
+        void tick() {
+            long t = Math.max(0, (System.currentTimeMillis() - start) / 1000);
+            time.setText(t >= 3600 ? String.format(Locale.US, "%d:%02d:%02d прошло", t / 3600, t / 60 % 60, t % 60)
+                    : String.format(Locale.US, "%02d:%02d прошло", t / 60, t % 60));
+        }
+
+        private void placeholder(int icon) {
+            shown = null;
+            tile.removeAllViews();
+            Context c = tile.getContext();
+            tile.addView(new IconView(c, icon, 0xFFEDEDF0), new FrameLayout.LayoutParams(dp(c, 28), dp(c, 28), Gravity.CENTER));
+        }
+
+        private void load(String want, String url, int icon) {
+            if (url == null) { placeholder(icon); return; }
+            if (url.equals(shown)) return;
+            DcrGames.picture(url, b -> {
+                if (!want.equals(asked)) return;
+                if (b == null) { placeholder(icon); return; }
+                shown = url;
+                pic.setImageBitmap(b);
+                tile.removeAllViews();
+                tile.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+            });
+        }
+    }
+
     static void showActivity(Activity a) {
         DcrSheet.Frame f = new DcrSheet.Frame(a, iconTile(a, IconView.GAMEPAD, Color.WHITE), "Активность",
                 "что видят другие в твоём профиле");
@@ -283,52 +398,93 @@ final class DcrScreens {
         Context c = a;
         LinearLayout body = f.body;
 
-        TextView now = text(a, "", 13, FAINT, false);
-        now.setPadding(dp(a, 4), 0, 0, dp(a, 10));
-        body.addView(now);
+        ActivityCard card = new ActivityCard(a);
+        body.addView(card.root, gap(a, 10));
 
         final int[] type = {DcrActivity.type()};
         int sel = 0;
         for (int i = 0; i < DcrActivity.TYPES.length; i++) if (DcrActivity.TYPES[i] == type[0]) sel = i;
-        EditText name = field(c, "Название (Minecraft, Spotify…)", DcrActivity.name());
-        EditText details = field(c, "Вторая строка (необязательно)", DcrActivity.details());
-        EditText state = field(c, "Третья строка (необязательно)", DcrActivity.state());
-        EditText url = field(c, "Ссылка на Twitch / YouTube", DcrActivity.url());
+        EditText name = field(c, "Minecraft, Spotify, YouTube…", DcrActivity.name());
+        EditText details = field(c, "например: Выживание · Ад", DcrActivity.details());
+        EditText state = field(c, "например: В команде (2 из 4)", DcrActivity.state());
+        EditText url = field(c, "https://twitch.tv/твой_ник", DcrActivity.url());
+        EditText image = field(c, "https://…/картинка.png", DcrActivity.image());
+        EditText appId = field(c, "необязательно — для игр найдётся сам", DcrActivity.appId());
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        Runnable urlVis = () -> url.setVisibility(type[0] == DcrActivity.STREAMING ? View.VISIBLE : View.GONE);
-        body.addView(segmented(c, DcrActivity.TYPE_NAMES, sel, idx -> {
-            type[0] = DcrActivity.TYPES[idx];
-            urlVis.run();
-        }), gap(a, 10));
-        body.addView(name, gap(a, 8));
-        body.addView(details, gap(a, 8));
-        body.addView(state, gap(a, 8));
-        body.addView(url, gap(a, 8));
-        urlVis.run();
+        image.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        appId.setInputType(InputType.TYPE_CLASS_NUMBER);
         IosSwitch timer = toggle(a, DcrActivity.timer());
-        ListRow tr = listRow(a, IconView.HISTORY, YELLOW, "Показывать время", "«уже 12:34» в профиле", timer);
+
+        Runnable preview = () -> card.update(type[0], name.getText().toString().trim(), details.getText().toString().trim(),
+                state.getText().toString().trim(), image.getText().toString().trim(), timer.isChecked());
+        for (EditText e : new EditText[]{name, details, state, image}) e.addTextChangedListener(new Watch(preview));
+
+        View urlBlock = caption(c, "ССЫЛКА НА СТРИМ (Twitch / YouTube)", url);
+        LinearLayout seg = segmented(c, DcrActivity.TYPE_NAMES, sel, idx -> {
+            type[0] = DcrActivity.TYPES[idx];
+            urlBlock.setVisibility(type[0] == DcrActivity.STREAMING ? View.VISIBLE : View.GONE);
+            preview.run();
+        });
+        urlBlock.setVisibility(type[0] == DcrActivity.STREAMING ? View.VISIBLE : View.GONE);
+        body.addView(seg, gap(a, 12));
+        body.addView(caption(c, "НАЗВАНИЕ", name), gap(a, 10));
+        body.addView(caption(c, "ВТОРАЯ СТРОКА (необязательно)", details), gap(a, 10));
+        body.addView(caption(c, "ТРЕТЬЯ СТРОКА (необязательно)", state), gap(a, 10));
+        body.addView(urlBlock, gap(a, 10));
+
+        LinearLayout picRow = hbox(c);
+        picRow.setGravity(Gravity.CENTER_VERTICAL);
+        picRow.addView(image, weight(1));
+        TextView paste = text(c, "Вставить", 14, TEXT, true);
+        paste.setGravity(Gravity.CENTER);
+        paste.setPadding(dp(a, 14), dp(a, 12), dp(a, 14), dp(a, 12));
+        paste.setBackground(pressable(roundStroke(CHIP, dp(a, 14), dp(a, 1), CARD_STROKE), dp(a, 14)));
+        picRow.addView(paste, lpMargins(-2, -2, dp(a, 8), 0, 0, 0));
+        body.addView(caption(c, "КАРТИНКА (ссылка; пусто — подставится сама)", picRow), gap(a, 10));
+        body.addView(caption(c, "ID ПРИЛОЖЕНИЯ DISCORD", appId), gap(a, 10));
+
+        ListRow tr = listRow(a, IconView.HISTORY, YELLOW, "Показывать время", "«прошло 12:34» в профиле", timer);
+        timer.setOnChange(on -> preview.run());
         body.addView(group(a, tr.root), gap(a, 12));
 
         LinearLayout apply = bigButton(a, IconView.CHECK, "Показать в профиле", BLURPLE, Color.WHITE);
         body.addView(apply, gap(a, 8));
         LinearLayout off = bigButton(a, IconView.CLOSE, "Убрать активность", CHIP, TEXT);
-        body.addView(off);
-        onTap(apply, v -> {
+        body.addView(off, gap(a, 8));
+        TextView status = text(a, DcrActivity.enabled() ? "Сейчас: " + DcrActivity.summary() : "Сейчас ничего не показывается", 13, FAINT, false);
+        status.setPadding(dp(a, 4), 0, dp(a, 4), 0);
+        body.addView(status);
+
+        Runnable offVis = () -> off.setVisibility(DcrActivity.enabled() ? View.VISIBLE : View.GONE);
+        offVis.run();
+        Runnable doApply = () -> {
             String r = DcrActivity.apply(type[0], name.getText().toString(), details.getText().toString(),
-                    state.getText().toString(), url.getText().toString(), timer.isChecked());
-            DcrSheet.toast(a, r);
-            f.runUpdaters();
-        });
+                    state.getText().toString(), url.getText().toString(), timer.isChecked(),
+                    image.getText().toString(), appId.getText().toString());
+            boolean on = DcrActivity.enabled();
+            status.setText(on ? "Сейчас: " + DcrActivity.summary() + ". " + r : r);
+            status.setTextColor(on ? GREEN : YELLOW);
+            card.restart();
+            card.tick();
+            offVis.run();
+        };
+        DcrActivity.onImage = note -> status.setText(status.getText() + "\n" + note);
+        f.dialog.setOnDismissListener(d -> DcrActivity.onImage = null);
+        onTap(apply, v -> doApply.run());
         onTap(off, v -> {
-            DcrSheet.toast(a, DcrActivity.turnOff());
-            f.runUpdaters();
+            status.setText(DcrActivity.turnOff());
+            status.setTextColor(FAINT);
+            offVis.run();
         });
-        f.updaters.add(() -> {
-            String s = DcrActivity.summary();
-            now.setText(s != null ? "Сейчас: " + s : "Сейчас ничего не показывается");
-            now.setTextColor(s != null ? GREEN : FAINT);
-            off.setVisibility(s != null ? View.VISIBLE : View.GONE);
+        onTap(paste, v -> {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData cd = cm != null ? cm.getPrimaryClip() : null;
+            String s = cd != null && cd.getItemCount() > 0 ? String.valueOf(cd.getItemAt(0).coerceToText(a)).trim() : "";
+            if (s.startsWith("http")) image.setText(s);
+            else DcrSheet.toast(a, "В буфере нет ссылки на картинку");
         });
+        f.updaters.add(card::tick);
+        preview.run();
 
         body.addView(section(a, "Быстро выбрать", false));
         for (Object[] sec : DcrActivity.PRESETS) {
@@ -343,25 +499,25 @@ final class DcrScreens {
                 chip.setBackground(pressable(roundStroke(SURFACE, dp(a, 14), dp(a, 1), CARD_STROKE), dp(a, 14)));
                 chip.setPadding(dp(a, 12), dp(a, 7), dp(a, 12), dp(a, 7));
                 onTap(chip, v -> {
-                    type[0] = t;
+                    for (int i = 0; i < DcrActivity.TYPES.length; i++) if (DcrActivity.TYPES[i] == t) seg.getChildAt(i).performClick();
+                    // примеры строк — только подсказки: иначе в профиле висело бы «Название трека»
                     name.setText(it[1]);
-                    details.setText(it[2]);
-                    state.setText(it[3]);
-                    url.setText(it[4]);
-                    urlVis.run();
-                    int si = 0;
-                    for (int i = 0; i < DcrActivity.TYPES.length; i++) if (DcrActivity.TYPES[i] == t) si = i;
-                    LinearLayout seg = (LinearLayout) body.getChildAt(1);
-                    seg.getChildAt(si).performClick();
-                    name.requestFocus();
-                    name.setSelection(name.getText().length());
+                    details.setText("");
+                    state.setText("");
+                    details.setHint(it[2].isEmpty() ? "необязательно" : it[2]);
+                    state.setHint(it[3].isEmpty() ? "необязательно" : it[3]);
+                    if (!it[4].isEmpty() && url.getText().length() == 0) url.setText(it[4]);
+                    image.setText("");
+                    appId.setText("");
+                    doApply.run();
                 });
                 flow.addView(chip);
             }
             body.addView(flow, gap(a, 4));
         }
-        body.addView(hint(a, "Картинки как у настоящих игр Discord не даёт поставить с клиента — будет название и строки. "
-                + "Видно всем, кроме тебя в мобильном Discord. Активность держится, пока Discord открыт."));
+        body.addView(hint(a, "Тап по заготовке сразу показывает её. Иконка игры или сайта подставляется сама. Своя картинка: в браузере "
+                + "удержи её → «Скопировать адрес картинки» и нажми «Вставить». Фото из галереи сначала отправь себе "
+                + "в Discord и скопируй ссылку на него. Активность держится, пока Discord открыт; себя в мобильном Discord ты можешь не видеть."));
         f.show();
     }
 

@@ -107,7 +107,10 @@ public class DcrCoreTest {
         short[] mic = {10000, -10000, 500, 2000};
         short[] out = new short[4];
         DcrPcm.mix(remote, 4, mic, 4, true, out, 4);
-        assertArrayEquals(new short[]{32767, -32768, 1500, 2000}, out);
+        // громкая сумма мягко сжимается, а не срезается; тихая складывается как есть
+        assertTrue(out[0] > 30000 && out[0] < 32767 && out[1] < -30000 && out[1] > -32768);
+        assertEquals(1500, out[2]);
+        assertEquals(2000, out[3]);
         DcrPcm.mix(remote, 4, mic, 4, false, out, 4);
         assertEquals(30000, out[0]);
         assertEquals(0, out[3]);
@@ -161,7 +164,16 @@ public class DcrCoreTest {
         float[] stereo = {0.1f, 0.1f, 0.2f, 0.2f};
         float[] sp = {0.5f, 0.5f};
         fx.processInterleaved(stereo, 2, 2, true, sp, 2, true, 1f);
-        assertArrayEquals(new float[]{0.5f, 0.5f, 0.5f, 0.5f}, stereo, 1e-6f);
+        // голос уходит под звук плавно, без щелчка
+        assertTrue(stereo[0] >= 0.5f && stereo[0] <= 0.6f);
+        float[] voice = new float[9600], pad = new float[9600];
+        java.util.Arrays.fill(voice, 0.1f);
+        java.util.Arrays.fill(pad, 0.5f);
+        fx.processInterleaved(voice, 9600, 1, true, pad, 9600, true, 1f);
+        assertEquals(0.5f, voice[9599], 1e-3f);
+        java.util.Arrays.fill(voice, 0.1f);
+        fx.processInterleaved(voice, 9600, 1, true, null, 0, true, 1f);
+        assertEquals(0.1f, voice[9599], 1e-3f);
 
         float[] st2 = {0.1f, 0.3f};
         DcrVoiceFx.addMonoToInterleaved(st2, 1, 2, new float[]{0.5f}, 1, 0.5f);

@@ -219,7 +219,64 @@ public final class DcrPcm {
             int acc = 0;
             if (remote != null && i < remoteSamples) acc += remote[i];
             if (includeMic && mic != null && i < micSamples) acc += mic[i];
-            out[i] = clampI32(acc);
+            out[i] = acc > 32767 || acc < -32768 || (both(remote, remoteSamples, mic, micSamples, includeMic, i))
+                    ? softI16(acc) : (short) acc;
+        }
+    }
+
+    private static boolean both(short[] r, int nr, short[] m, int nm, boolean on, int i) {
+        return on && r != null && i < nr && r[i] != 0 && m != null && i < nm && m[i] != 0;
+    }
+
+    /** Сумма голосов громче предела мягко сжимается, а не срезается: срез слышен как хрип. */
+    static short softI16(int v) {
+        int a = Math.abs(v);
+        if (a <= 24576) return (short) v;
+        float y = 0.75f + 0.25f * (float) Math.tanh((a / 32768f - 0.75f) / 0.25f);
+        return clampI32(Math.round((v < 0 ? -y : y) * 32767f));
+    }
+
+    /* ----------------------------- громкость клипов ----------------------------- */
+
+    /** Усиление до targetRms по громким участкам: паузы в клипе не завышают его. */
+    public static float loudnessGain(float[] x, int rate, float targetRms, float maxGain) {
+        int win = Math.max(1, rate / 20);
+        double sum = 0;
+        int loud = 0;
+        for (int s = 0; s < x.length; s += win) {
+            int n = Math.min(win, x.length - s);
+            double acc = 0;
+            for (int i = 0; i < n; i++) acc += x[s + i] * x[s + i];
+            acc /= n;
+            if (acc >= 1e-5) {
+                sum += acc;
+                loud++;
+            }
+        }
+        if (loud == 0) return 1f;
+        return (float) Math.max(0.1, Math.min(maxGain, targetRms / Math.sqrt(sum / loud)));
+    }
+
+    /**
+     * Ограничитель с упреждением 5 мс: заранее плавно убавляет громкость перед пиком,
+     * поэтому усиленный звук не хрипит. На месте.
+     */
+    public static void limit(float[] x, int rate, float ceiling) {
+        int look = Math.max(1, rate / 200);
+        float rel = (float) Math.exp(-1.0 / (0.08 * rate));
+        int n = x.length;
+        float[] g = new float[n];
+        float cur = 1f;
+        for (int i = n - 1; i >= 0; i--) {          // справа налево: нарастание перед пиком
+            float a = Math.abs(x[i]);
+            float need = a > ceiling ? ceiling / a : 1f;
+            cur = Math.min(need, cur + 1f / look);
+            g[i] = cur;
+        }
+        cur = 1f;
+        for (int i = 0; i < n; i++) {               // слева направо: плавное восстановление
+            cur = Math.min(g[i], 1f - (1f - cur) * rel);
+            x[i] *= cur;
         }
     }
 }

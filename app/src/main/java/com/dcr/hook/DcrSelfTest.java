@@ -60,6 +60,11 @@ final class DcrSelfTest {
                 out("audio FAIL " + Log.getStackTraceString(t));
             }
             try {
+                pictures();
+            } catch (Throwable t) {
+                out("pictures FAIL " + Log.getStackTraceString(t));
+            }
+            try {
                 crop(app);
             } catch (Throwable t) {
                 out("crop FAIL " + Log.getStackTraceString(t));
@@ -132,6 +137,7 @@ final class DcrSelfTest {
         call(eng, "startLocalAudioRecording", "{\"echoCancellation\":false,\"noiseCancellation\":false}",
                 callback(eng, "startLocalAudioRecording", 1, started));
         started.await(5, TimeUnit.SECONDS);
+        call(eng, "setTransportOptions", "{\"noiseSuppression\":false,\"automaticGainControl\":false,\"echoCancellation\":false}");
         // запись движка Discord: 0–4 c чистый голос, 4–8 c «Великан», 8–12 c саундпад (частоты сверяет audio.sh)
         long t0 = android.os.SystemClock.elapsedRealtime();
         sleepUntil(t0 + 4000);
@@ -139,6 +145,8 @@ final class DcrSelfTest {
         sleepUntil(t0 + 8000);
         DcrAudioHook.setVoiceFxPreset(DcrVoiceFx.PRESET_OFF);
         DcrAudioHook.playSoundpadFile(pad);
+        Thread.sleep(1000);
+        out("processing sound: " + DcrEngine.processingState());
         sleepUntil(t0 + 12000);
         DcrAudioHook.Stats st = DcrAudioHook.getStats();
         out("mic frames=" + st.micFramesCaptured + " rate=" + st.lastMicSampleRate + " remote frames=" + st.remoteFramesCaptured
@@ -146,6 +154,8 @@ final class DcrSelfTest {
         out(st.micFramesCaptured > 48000 ? "mic OK" : "mic FAIL");
 
         DcrRecorderEngine re = DcrRecorderEngine.get();
+        Thread.sleep(1500);
+        out("processing after: " + DcrEngine.processingState());
         out("replay recording=" + re.isReplayRecording() + " available=" + re.replayAvailableSec());
         CountDownLatch saved = new CountDownLatch(1);
         re.saveReplay((item, err) -> {
@@ -158,6 +168,34 @@ final class DcrSelfTest {
         run[0] = false;
         tone.join(3000);
         DcrAudioHook.setVoiceFxPreset(0);
+    }
+
+    /** Картинки активности: каталог игр, логотипы заготовок, путь запроса к API (без входа ждём отказ 401). */
+    private static void pictures() throws Exception {
+        java.util.List<String[]> all = new java.util.ArrayList<>();
+        for (Object[] sec : DcrActivity.PRESETS) java.util.Collections.addAll(all, (String[][]) sec[1]);
+        CountDownLatch done = new CountDownLatch(all.size());
+        for (String[] it : all) {
+            DcrActivity.defaultPicture(Integer.parseInt(it[0]), it[1], (id, url) -> {
+                if (url == null) {
+                    out("picture none: " + it[1] + " app=" + id);
+                    done.countDown();
+                    return;
+                }
+                DcrGames.picture(url, b -> {
+                    out("picture " + (b != null ? "OK " + b.getWidth() + "x" + b.getHeight() : "FAIL") + ": " + it[1] + " app=" + id + " " + url.length());
+                    done.countDown();
+                });
+            });
+        }
+        out("pictures done=" + done.await(60, TimeUnit.SECONDS));
+        for (int k = 0; k < 15 && !DcrRest.ready(); k++) Thread.sleep(1000);
+        CountDownLatch rest = new CountDownLatch(1);
+        DcrRest.post("v9/applications/1/external-assets", "{\"urls\":[\"https://discord.com/assets/x.png\"]}", (status, body) -> {
+            out("rest ready=" + DcrRest.ready() + " status=" + status);
+            rest.countDown();
+        });
+        rest.await(25, TimeUnit.SECONDS);
     }
 
     private static void sleepUntil(long at) throws InterruptedException {

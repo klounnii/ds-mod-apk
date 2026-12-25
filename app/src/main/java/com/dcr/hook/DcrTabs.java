@@ -47,12 +47,16 @@ final class DcrTabs {
             IconView.MIC, IconView.PERSON, IconView.FLAME, IconView.HARE,
             IconView.CPU, IconView.ANTENNA, IconView.WAVEPATH, IconView.SPEAKER,
             IconView.SPARKLES, IconView.PERSON, IconView.FACE, IconView.MOON,
-            IconView.PHONE, IconView.DROP, IconView.COLUMNS, IconView.MASKS};
+            IconView.PHONE, IconView.DROP, IconView.COLUMNS, IconView.MASKS,
+            IconView.SPARKLES, IconView.HISTORY, IconView.PERSON, IconView.FACE,
+            IconView.PERSON, IconView.LIVE, IconView.BUBBLE};
     static final int[] FX_COLOR = {
             0xFF4E5058, 0xFFA0785A, 0xFFF23F43, 0xFFF0B232,
             0xFF00A8FC, 0xFF23A55A, 0xFF5865F2, 0xFFE67E22,
             0xFFEB459E, 0xFF3B82F6, 0xFF3BA55C, 0xFF1ABC9C,
-            0xFF7F8C8D, 0xFF0EA5E9, 0xFF9B59F6, 0xFF7C3AED};
+            0xFF7F8C8D, 0xFF0EA5E9, 0xFF9B59F6, 0xFF7C3AED,
+            0xFFFF73C0, 0xFFB08968, 0xFFD946EF, 0xFF22C1A4,
+            0xFF4A7DFF, 0xFFEF7D32, 0xFF94A3B8};
 
     static int alpha(int color, float a) {
         return (Math.round(a * 255) << 24) | (color & 0x00FFFFFF);
@@ -589,11 +593,12 @@ final class DcrTabs {
         List<IconView> icons = new ArrayList<>();
         List<TextView> labels = new ArrayList<>();
         LinearLayout row = null;
-        for (int p = 0; p < DcrVoiceFx.PRESET_COUNT; p++) {
-            if (p % 4 == 0) {
+        for (int k = 0; k < DcrVoiceFx.ORDER.length; k++) {
+            int p = DcrVoiceFx.ORDER[k];
+            if (k % 4 == 0) {
                 row = hbox(a);
                 row.setGravity(Gravity.TOP);
-                grid.addView(row, lpMargins(-1, -2, 0, p == 0 ? 0 : dp(a, 6), 0, 0));
+                grid.addView(row, lpMargins(-1, -2, 0, k == 0 ? 0 : dp(a, 6), 0, 0));
             }
             LinearLayout t = vbox(a);
             t.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -617,27 +622,33 @@ final class DcrTabs {
                 f.runUpdaters();
             });
             LinearLayout.LayoutParams lpc = weight(1);
-            lpc.setMargins(p % 4 == 0 ? 0 : dp(a, 3), 0, p % 4 == 3 ? 0 : dp(a, 3), 0);
+            lpc.setMargins(k % 4 == 0 ? 0 : dp(a, 3), 0, k % 4 == 3 ? 0 : dp(a, 3), 0);
             row.addView(t, lpc);
             tiles.add(t);
             circles.add(circle);
             icons.add(iv);
             labels.add(l);
         }
+        for (int k = DcrVoiceFx.ORDER.length; k % 4 != 0; k++) row.addView(new View(a), weight(1));
         body.addView(grid);
+        View tuning = femaleTuning(a);
+        body.addView(tuning, lpMargins(-1, -2, 0, dp(a, 10), 0, 0));
         final int[] shown = {-1};
         f.updaters.add(() -> {
             int cur = DcrAudioHook.getVoiceFxPreset();
             if (cur == shown[0]) return;
             boolean animate = shown[0] >= 0;
             shown[0] = cur;
+            tuning.setVisibility(cur == DcrVoiceFx.PRESET_FEMALE || cur == DcrVoiceFx.PRESET_GIRL || cur == DcrVoiceFx.PRESET_LADY
+                    ? View.VISIBLE : View.GONE);
             title.setText(cur == 0 ? "ВОЙСМОД · ВЫКЛ" : "ВОЙСМОД · " + DcrVoiceFx.presetNameRu(cur).toUpperCase(new Locale("ru")));
             for (int i = 0; i < tiles.size(); i++) {
-                boolean on = i == cur;
-                int c = FX_COLOR[i];
+                int p = DcrVoiceFx.ORDER[i];
+                boolean on = p == cur;
+                int c = FX_COLOR[p];
                 tiles.get(i).setBackground(on ? roundStroke(alpha(c, 0.16f), dp(a, 16), dp(a, 1), alpha(c, 0.5f)) : null);
-                circles.get(i).setBackground(round(on ? c : alpha(c, i == 0 ? 0.35f : 0.16f), dp(a, 21)));
-                icons.get(i).setColor(on || i == 0 ? Color.WHITE : c);
+                circles.get(i).setBackground(round(on ? c : alpha(c, p == 0 ? 0.35f : 0.16f), dp(a, 21)));
+                icons.get(i).setColor(on || p == 0 ? Color.WHITE : c);
                 labels.get(i).setTextColor(on ? TEXT : FAINT);
                 if (on && animate) {
                     View cv = circles.get(i);
@@ -647,7 +658,8 @@ final class DcrTabs {
                 }
             }
         });
-        body.addView(hint(a, "Тап — включить, «Выкл» — свой голос. Слышат все в войсе, сам себя ты не слышишь."));
+        body.addView(hint(a, "Тап — включить, «Выкл» — свой голос. Слышат все в войсе, сам себя ты не слышишь. "
+                + "Живые голоса пару секунд подстраиваются под твой — говори обычным тоном."));
 
         body.addView(section(a, "Микрофон", false));
         DcrRecorderEngine eng = DcrRecorderEngine.get();
@@ -665,6 +677,34 @@ final class DcrTabs {
         });
         body.addView(group(a, micRow.root, gateRow.root));
         body.addView(hint(a, "Шумодав чистит только запись и откат — собеседники слышат тебя как обычно."));
+    }
+
+    /** «Настрой под себя» для женских голосов: выше/ниже и тембр (как в iOS). */
+    private static View femaleTuning(Activity a) {
+        LinearLayout v = vbox(a);
+        v.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
+        v.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
+        IosSlider tone = new IosSlider(a, 17), timbre = new IosSlider(a, 9);
+        TextView t1 = text(a, "", 13, TEXT, true), t2 = text(a, "", 13, TEXT, true);
+        Runnable show = () -> {
+            int t = tone.index() - 8, m = 85 + timbre.index() * 5;
+            t1.setText("Высота: " + (t == 0 ? "обычная" : t > 0 ? "выше на " + t : "ниже на " + -t));
+            t2.setText("Тембр: " + (m == 100 ? "обычный" : m > 100 ? "тоньше +" + (m - 100) + "%" : "плотнее −" + (100 - m) + "%"));
+        };
+        tone.setIndex(DcrPrefs.femaleTone() + 8, false);
+        timbre.setIndex((DcrPrefs.femaleTimbre() - 85) / 5, false);
+        IosSlider.OnChange ch = (i, done) -> {
+            show.run();
+            DcrPrefs.setFemaleTuning(tone.index() - 8, 85 + timbre.index() * 5);
+        };
+        tone.setOnChange(ch);
+        timbre.setOnChange(ch);
+        show.run();
+        v.addView(t1);
+        v.addView(tone, new LinearLayout.LayoutParams(-1, dp(a, 34)));
+        v.addView(t2, lpMargins(-1, -2, 0, dp(a, 4), 0, 0));
+        v.addView(timbre, new LinearLayout.LayoutParams(-1, dp(a, 34)));
+        return v;
     }
 
     /* ================================ вкладка «Звуки» ================================ */
@@ -747,9 +787,31 @@ final class DcrTabs {
                 DcrAudioHook.setSoundpadLocalMonitor(on);
                 DcrPrefs.saveSoundpad(DcrAudioHook.getSoundpadReplaceMic(), on);
             });
-            wrap.addView(group(a, r1.root, r2.root));
-            wrap.addView(hint(a, "Тихие звуки выравниваются по громкости сами. Если в войсе всё равно тихо — выключи в Discord "
-                    + "«Шумоподавление» (Krisp): оно глушит всё, что не похоже на голос."));
+            IosSwitch loop = toggle(a, DcrAudioHook.getSoundpadLoop());
+            ListRow r3 = listRow(a, IconView.REPEAT, PURPLE, "Повторять", "Играет по кругу, пока не нажмёшь «Стоп»", loop);
+            loop.setOnChange(on -> {
+                DcrAudioHook.setSoundpadLoop(on);
+                DcrPrefs.putBool("sp_loop", on);
+            });
+            wrap.addView(group(a, r1.root, r2.root, r3.root));
+
+            LinearLayout vol = vbox(a);
+            vol.setBackground(roundStroke(SURFACE, dp(a, 18), dp(a, 1), CARD_STROKE));
+            vol.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 8));
+            TextView vt = text(a, "Громкость звуков: " + Math.round(DcrAudioHook.getSoundpadVolume() * 100) + "%", 13, TEXT, true);
+            IosSlider vs = new IosSlider(a, 10);
+            vs.setIndex(Math.round(DcrAudioHook.getSoundpadVolume() * 10) - 1, false);
+            vs.setOnChange((i, done) -> {
+                int pc = (i + 1) * 10;
+                vt.setText("Громкость звуков: " + pc + "%");
+                DcrAudioHook.setSoundpadVolume(pc / 100f);
+                if (done) DcrPrefs.saveSoundpadVolume(pc);
+            });
+            vol.addView(vt);
+            vol.addView(vs, new LinearLayout.LayoutParams(-1, dp(a, 34)));
+            wrap.addView(vol, lpMargins(-1, -2, 0, dp(a, 10), 0, 0));
+            wrap.addView(hint(a, "Громкость у всех звуков одинаковая сама. Пока играет звук, мод ставит шумоподавление Discord на паузу — "
+                    + "иначе оно вырезает музыку, — потом всё возвращается как было."));
         };
         DcrSheet.setSoundsChanged(() -> {
             sig[0] = null;
@@ -811,7 +873,7 @@ final class DcrTabs {
                     DcrSheet.main.post(f::runUpdaters);
                 } catch (Throwable e) {
                     DcrLog.e("soundpad", e);
-                    DcrSheet.main.post(() -> DcrSheet.message(a, "Не удалось открыть звук",
+                    DcrSheet.main.post(() -> DcrSheet.message(a, "Звук не включился",
                             e.getMessage() != null ? e.getMessage() : "Неподдерживаемый формат"));
                 }
             }, "dcr-soundpad").start();

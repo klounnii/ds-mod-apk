@@ -656,6 +656,7 @@ final class DcrGateway {
                         if (cid != null) channels.put(cid, c);
                     }
                     if (DcrActivity.enabled()) worker.postDelayed(DcrGateway::resendPresence, 2000);
+                    DcrActivity.onReady();
                     break;
                 }
                 case "READY_SUPPLEMENTAL": {
@@ -1432,7 +1433,8 @@ final class DcrGateway {
                 Object arr = p.args[1];
                 if (arr == null || !(name instanceof String)) return;
                 String n = (String) name;
-                if (!n.equals("didReceiveNetworkResponse") && !n.equals("didReceiveNetworkData")) return;
+                boolean response = n.equals("didReceiveNetworkResponse"), body = n.equals("didReceiveNetworkData");
+                if (!response && !body && !n.equals("didCompleteNetworkResponse")) return;
                 if (raSize == null) {
                     Class<?> ra = Class.forName("com.facebook.react.bridge.ReadableArray", false, arr.getClass().getClassLoader());
                     raSize = ra.getMethod("size");
@@ -1443,7 +1445,14 @@ final class DcrGateway {
                 }
                 if (!raSize.getDeclaringClass().isInstance(arr)) return;
                 int size = (Integer) raSize.invoke(arr);
-                if (n.equals("didReceiveNetworkResponse")) {
+                if (size > 0 && DcrRest.isOurs((Integer) raGetInt.invoke(arr, 0))) {
+                    int own = (Integer) raGetInt.invoke(arr, 0);
+                    p.setResult(null);
+                    DcrRest.onEvent(n, own, response ? raGetInt.invoke(arr, 1) : body ? raGetString.invoke(arr, 1) : null);
+                    return;
+                }
+                if (!response && !body) return;
+                if (response) {
                     if (size < 4) return;
                     Object url = raGetString.invoke(arr, 3);
                     if (url instanceof String && isMessagesUrl((String) url)) {

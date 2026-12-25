@@ -118,22 +118,7 @@ final class DcrSoundpadDecoder {
     }
 
     static float[] resampleTo48k(float[] src, int len, int srcRate, int maxFrames) {
-        if (len <= 0) return new float[0];
-        if (srcRate == DcrPcm.TARGET_SAMPLE_RATE) {
-            float[] out = new float[Math.min(len, maxFrames)];
-            System.arraycopy(src, 0, out, 0, out.length);
-            return out;
-        }
-        double step = (double) srcRate / DcrPcm.TARGET_SAMPLE_RATE;
-        int outLen = (int) Math.min(maxFrames, (long) Math.floor((len - 1) / step) + 1);
-        float[] out = new float[outLen];
-        for (int i = 0; i < outLen; i++) {
-            double pos = i * step;
-            int i0 = (int) pos;
-            int i1 = Math.min(i0 + 1, len - 1);
-            float frac = (float) (pos - i0);
-            out[i] = src[i0] * (1f - frac) + src[i1] * frac;
-        }
-        return out;
+        float[] out = com.dcr.core.DcrResampler.convert(src, len, srcRate, DcrPcm.TARGET_SAMPLE_RATE);
+        return out.length > maxFrames ? java.util.Arrays.copyOf(out, maxFrames) : out;
     }
 }

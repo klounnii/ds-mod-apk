@@ -55,7 +55,10 @@ final class DcrRecorderEngine {
 
     private static final int CHUNK_FRAMES = 960; // 20 мс
     private static final int CHUNK_SAMPLES = CHUNK_FRAMES * DcrPcm.TARGET_CHANNELS;
-    private static final long AUDIO_LATENCY_FRAMES = DcrPcm.TARGET_SAMPLE_RATE / 10; // 100 мс
+    /** Запас звука, из которого рекордер читает непрерывно; картинка сдвигается на столько же. */
+    private static final int AUDIO_LATENCY_FRAMES = DcrPcm.TARGET_SAMPLE_RATE / 10; // 100 мс
+    private static final long AUDIO_LATENCY_US = 1_000_000L * AUDIO_LATENCY_FRAMES / DcrPcm.TARGET_SAMPLE_RATE;
+    private static final int AAC_FRAME = 1024;
     private static final int VIDEO_FPS = 20;
     private static final int VIDEO_MAX_SIDE = 1280;
     private static final int VIDEO_BITRATE = 2_500_000;
@@ -91,6 +94,10 @@ final class DcrRecorderEngine {
     private boolean pumpActive;
     private long pumpStartNs;
     private long pumpWritten;
+    private final com.dcr.core.DcrMixSource remoteSrc =
+            new com.dcr.core.DcrMixSource(DcrAudioHook.remoteRing(), AUDIO_LATENCY_FRAMES);
+    private final com.dcr.core.DcrMixSource micSrc =
+            new com.dcr.core.DcrMixSource(DcrAudioHook.micRing(), AUDIO_LATENCY_FRAMES);
     private final short[] remoteBuf = new short[CHUNK_SAMPLES];
     private final short[] micBuf = new short[CHUNK_SAMPLES];
     private final short[] mixedBuf = new short[CHUNK_SAMPLES];
@@ -100,9 +107,9 @@ final class DcrRecorderEngine {
     private MediaCodec videoEnc, audioEnc;
     private Surface inputSurface;
     private MediaFormat videoFormat, audioFormat;
-    private final DcrRingBuffer aacFifo = new DcrRingBuffer();
-    private final short[] fifoBuf = new short[CHUNK_SAMPLES * 4];
-    private long aacFrames;
+    private final DcrRingBuffer aacFifo = new DcrRingBuffer(1 << 20); // ~11 c: энкодер может задуматься
+    private final short[] fifoBuf = new short[AAC_FRAME * DcrPcm.TARGET_CHANNELS];
+    private long aacFrames, aacPackets;
     private long sessionStartNs;
     private int videoW, videoH;
     private volatile boolean frameInFlight;
@@ -192,10 +199,15 @@ final class DcrRecorderEngine {
     private static final class Segment {
         final File file;
         final long durUs;
+        /** Время первых кадров на общей шкале сессии: по ним сегменты стыкуются без пропусков. */
+        final long videoUs, audioUs, endUs;
 
-        Segment(File file, long durUs) {
-            this.file = file;
-            this.durUs = durUs;
+        Segment(MuxSink s) {
+            file = s.file;
+            durUs = s.durationUs();
+            videoUs = s.firstVideoUs;
+            audioUs = s.firstAudioUs;
+            endUs = s.lastUs;
         }
     }
 
@@ -205,13 +217,15 @@ final class DcrRecorderEngine {
         final MediaMuxer mux;
         final int vt, at;
         final MediaCodec.BufferInfo tmp = new MediaCodec.BufferInfo();
+        /** Сегмент «Отката»: звук, чуть отставший от ключевого кадра, тоже сохраняется (иначе — щелчок на стыке). */
+        final boolean segment;
         boolean gotKey;
-        long baseUs;
-        long lastUs;
+        long baseUs, firstVideoUs, firstAudioUs = -1, lastUs;
         int videoSamples;
 
-        MuxSink(File file, MediaFormat v, MediaFormat a) throws Exception {
+        MuxSink(File file, MediaFormat v, MediaFormat a, boolean segment) throws Exception {
             this.file = file;
+            this.segment = segment;
             mux = new MediaMuxer(file.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             vt = mux.addTrack(v);
             at = mux.addTrack(a);
@@ -222,18 +236,20 @@ final class DcrRecorderEngine {
             if (!gotKey) {
                 if (!video || (src.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) return;
                 gotKey = true;
-                baseUs = src.presentationTimeUs;
+                firstVideoUs = lastUs = src.presentationTimeUs;
+                baseUs = segment ? firstVideoUs - 1_000_000L : firstVideoUs;
             }
             long pts = src.presentationTimeUs - baseUs;
             if (pts < 0) return;
             tmp.set(src.offset, src.size, pts, src.flags);
             mux.writeSampleData(video ? vt : at, buf, tmp);
-            if (pts > lastUs) lastUs = pts;
+            if (src.presentationTimeUs > lastUs) lastUs = src.presentationTimeUs;
             if (video) videoSamples++;
+            else if (firstAudioUs < 0) firstAudioUs = src.presentationTimeUs;
         }
 
         long durationUs() {
-            return gotKey ? lastUs : 0;
+            return gotKey ? lastUs - firstVideoUs : 0;
         }
 
         /** @return true, если файл валиден. */
@@ -371,7 +387,7 @@ final class DcrRecorderEngine {
         if (wantPump && !pumpActive) startPump();
         else if (!wantPump && pumpActive) stopPump();
 
-        if (pumpActive) pump(false);
+        if (pumpActive) pump();
         if (sessionActive) {
             feedAac();
             drainEncoder(audioEnc, false);
@@ -384,6 +400,8 @@ final class DcrRecorderEngine {
 
     private void startPump() {
         DcrAudioHook.setRecordingActive(true);
+        remoteSrc.reset();
+        micSrc.reset();
         pumpStartNs = System.nanoTime();
         pumpWritten = 0;
         pumpActive = true;
@@ -394,30 +412,22 @@ final class DcrRecorderEngine {
         DcrAudioHook.setRecordingActive(false);
     }
 
-    /** Микширует звук и раздаёт потребителям; если звука нет — добивает тишиной по реальному времени. */
-    private void pump(boolean flushTail) {
-        DcrRingBuffer r = DcrAudioHook.remoteRing();
-        DcrRingBuffer m = DcrAudioHook.micRing();
-        long target = (System.nanoTime() - pumpStartNs) * DcrPcm.TARGET_SAMPLE_RATE / 1_000_000_000L - AUDIO_LATENCY_FRAMES;
-        for (int guard = 0; guard < 64; guard++) {
-            int avail = Math.max(r.availableRead(), m.availableRead()) / DcrPcm.TARGET_CHANNELS;
-            long behind = target - pumpWritten;
-            int frames;
-            if (avail >= CHUNK_FRAMES || behind >= CHUNK_FRAMES) frames = CHUNK_FRAMES;
-            else if (flushTail && avail > 0) frames = avail;
-            else break;
-            int samples = frames * DcrPcm.TARGET_CHANNELS;
-            int nR = r.read(remoteBuf, 0, samples);
-            int nM = m.read(micBuf, 0, samples);
-            if (nM > 0 && noiseGateOn) noiseGate.processStereo(micBuf, 0, nM / DcrPcm.TARGET_CHANNELS);
-            DcrPcm.mix(remoteBuf, nR, micBuf, nM, includeMicrophone, mixedBuf, samples);
-            if (mode == MODE_VOICE) wav.writeSamples(mixedBuf, 0, samples);
-            if (sessionActive) aacFifo.write(mixedBuf, 0, samples);
+    /** Микширует звук и раздаёт потребителям строго по часам; где звука нет — тишина. */
+    private void pump() {
+        long target = (System.nanoTime() - pumpStartNs) * DcrPcm.TARGET_SAMPLE_RATE / 1_000_000_000L;
+        for (int guard = 0; guard < 256 && target - pumpWritten >= CHUNK_FRAMES; guard++) {
+            long behind = target - pumpWritten - CHUNK_FRAMES;
+            boolean r = remoteSrc.pull(remoteBuf, CHUNK_FRAMES, behind);
+            boolean m = micSrc.pull(micBuf, CHUNK_FRAMES, behind);
+            if (m && noiseGateOn) noiseGate.processStereo(micBuf, 0, CHUNK_FRAMES);
+            DcrPcm.mix(remoteBuf, CHUNK_SAMPLES, micBuf, CHUNK_SAMPLES, includeMicrophone, mixedBuf, CHUNK_SAMPLES);
+            if (mode == MODE_VOICE) wav.writeSamples(mixedBuf, 0, CHUNK_SAMPLES);
+            if (sessionActive) aacFifo.write(mixedBuf, 0, CHUNK_SAMPLES);
             if (replayRecording) {
-                if (nR > 0 || nM > 0) levels.push(mixedBuf, frames, DcrPcm.TARGET_SAMPLE_RATE);
-                else levels.pushSilence(frames, DcrPcm.TARGET_SAMPLE_RATE);
+                if (r || m) levels.push(mixedBuf, CHUNK_FRAMES, DcrPcm.TARGET_SAMPLE_RATE);
+                else levels.pushSilence(CHUNK_FRAMES, DcrPcm.TARGET_SAMPLE_RATE);
             }
-            pumpWritten += frames;
+            pumpWritten += CHUNK_FRAMES;
         }
     }
 
@@ -472,11 +482,11 @@ final class DcrRecorderEngine {
             File f = currentFile;
             String err = null;
             if (m == MODE_VOICE) {
-                pump(true);
+                pump();
                 if (!wav.close()) err = "Не удалось дописать WAV-файл";
             } else {
                 if (sessionActive) {
-                    pump(true);
+                    pump();
                     feedAac();
                     drainEncoder(audioEnc, false);
                     drainEncoder(videoEnc, true);
@@ -539,7 +549,7 @@ final class DcrRecorderEngine {
                     DcrPcm.TARGET_SAMPLE_RATE, DcrPcm.TARGET_CHANNELS);
             af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
             af.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
-            af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CHUNK_SAMPLES * 2 * 4);
+            af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, AAC_FRAME * DcrPcm.TARGET_CHANNELS * 2);
             audioEnc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             audioEnc.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             audioEnc.start();
@@ -554,6 +564,7 @@ final class DcrRecorderEngine {
         audioFormat = null;
         aacFifo.reset();
         aacFrames = 0;
+        aacPackets = 0;
         firstPostNs = 0;
         videoPtsOffsetUs = Long.MIN_VALUE;
         captureBitmap = null;
@@ -708,20 +719,18 @@ final class DcrRecorderEngine {
     private void feedAac() {
         if (audioEnc == null) return;
         for (int guard = 0; guard < 64; guard++) {
-            int avail = aacFifo.availableRead();
-            if (avail < CHUNK_SAMPLES) break;
+            if (aacFifo.availableRead() < fifoBuf.length) break;
             int idx = audioEnc.dequeueInputBuffer(0);
             if (idx < 0) break;
             ByteBuffer in = audioEnc.getInputBuffer(idx);
             if (in == null) break;
             in.clear();
-            int samples = Math.min(Math.min(avail, fifoBuf.length), in.capacity() / 2);
-            samples -= samples % DcrPcm.TARGET_CHANNELS;
-            int n = aacFifo.read(fifoBuf, 0, samples);
+            // ровно один AAC-кадр: на дробных порциях часть энкодеров сбивает метки времени
+            int n = aacFifo.read(fifoBuf, 0, fifoBuf.length);
             in.order(ByteOrder.nativeOrder()).asShortBuffer().put(fifoBuf, 0, n);
             long pts = aacFrames * 1_000_000L / DcrPcm.TARGET_SAMPLE_RATE;
             audioEnc.queueInputBuffer(idx, 0, n * 2, pts, 0);
-            aacFrames += n / DcrPcm.TARGET_CHANNELS;
+            aacFrames += AAC_FRAME;
         }
     }
 
@@ -732,7 +741,7 @@ final class DcrRecorderEngine {
             long nominal = sessionStartNs / 1000L;
             videoPtsOffsetUs = Math.abs(rawUs - nominal - expectedUs) < 5_000_000L ? nominal : rawUs - expectedUs;
         }
-        return Math.max(0L, rawUs - videoPtsOffsetUs);
+        return Math.max(0L, rawUs - videoPtsOffsetUs) + AUDIO_LATENCY_US;
     }
 
     private void drainEncoder(MediaCodec enc, boolean video) {
@@ -753,7 +762,8 @@ final class DcrRecorderEngine {
             ByteBuffer out = enc.getOutputBuffer(idx);
             boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
             if (!config && info.size > 0 && out != null) {
-                long pts = video ? normalizeVideoPts(info.presentationTimeUs) : Math.max(0, info.presentationTimeUs);
+                long pts = video ? normalizeVideoPts(info.presentationTimeUs)
+                        : aacPackets++ * AAC_FRAME * 1_000_000L / DcrPcm.TARGET_SAMPLE_RATE; // ровная сетка кадров
                 outInfo.set(info.offset, info.size, pts, info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                 dispatch(video, out, outInfo);
             }
@@ -765,7 +775,7 @@ final class DcrRecorderEngine {
         if (videoFormat == null || audioFormat == null) return;
         try {
             if (manualSinkWanted && manualSink == null && currentFile != null) {
-                manualSink = new MuxSink(currentFile, videoFormat, audioFormat);
+                manualSink = new MuxSink(currentFile, videoFormat, audioFormat, false);
             }
             if (manualSink != null) manualSink.write(video, buf, bi);
         } catch (Throwable t) {
@@ -814,7 +824,7 @@ final class DcrRecorderEngine {
             if (replayCur != null && key && replayCur.durationUs() >= SEGMENT_US) closeReplaySegment();
             if (replayCur == null) {
                 replayCur = new MuxSink(new File(replayDir(), "seg_" + System.currentTimeMillis() + ".mp4"),
-                        videoFormat, audioFormat);
+                        videoFormat, audioFormat, true);
             }
             replayCur.write(video, buf, bi);
             updateReplayAvailable();
@@ -830,7 +840,7 @@ final class DcrRecorderEngine {
         if (s == null) return;
         long dur = s.durationUs();
         if (s.finish() && dur > 0) {
-            segments.add(new Segment(s.file, dur));
+            segments.add(new Segment(s));
         } else {
             //noinspection ResultOfMethodCallIgnored
             s.file.delete();
@@ -873,7 +883,7 @@ final class DcrRecorderEngine {
         worker.post(() -> {
             if (replaySaving) { postStop(cb, null, "Уже сохраняю…"); return; }
             if (sessionActive) {
-                pump(true);
+                pump();
                 feedAac();
                 drainEncoder(audioEnc, false);
                 drainEncoder(videoEnc, true);
@@ -883,7 +893,8 @@ final class DcrRecorderEngine {
             if (segments.isEmpty()) { postStop(cb, null, "Пока нечего сохранять — откат пишется во время звонка"); return; }
             final List<Segment> snap = new ArrayList<>(segments);
             long total = 0;
-            for (Segment s : snap) total += s.durUs;
+            final long[] at = layout(snap);
+            total = at[snap.size()];
             long want = lenSec <= 0 ? total : lenSec * 1_000_000L;
             final long endUs = Math.max(0, total - agoSec * 1_000_000L);
             final long startUs = Math.max(0, endUs - want);
@@ -892,7 +903,7 @@ final class DcrRecorderEngine {
                 File out = new File(DcrRecordingStore.privateDir(app), makeName("Replay", "mp4"));
                 String err = null;
                 try {
-                    concat(snap, startUs, endUs, out);
+                    concat(snap, at, startUs, endUs, out);
                 } catch (Throwable t) {
                     DcrLog.e("откат: склейка", t);
                     err = "Не удалось склеить откат: " + t.getMessage();
@@ -914,24 +925,34 @@ final class DcrRecorderEngine {
         });
     }
 
+    /** Начало каждого сегмента на общей шкале (последний элемент — конец). */
+    private static long[] layout(List<Segment> segs) {
+        long[] at = new long[segs.size() + 1];
+        for (int i = 0; i < segs.size(); i++) {
+            Segment s = segs.get(i), n = i + 1 < segs.size() ? segs.get(i + 1) : null;
+            long step = n != null ? n.videoUs - s.videoUs : s.durUs;
+            // соседние куски одной сессии — точное расстояние; после перезапуска записи — встык
+            boolean joined = n == null || Math.abs(n.videoUs - s.endUs) < 2_000_000L;
+            at[i + 1] = at[i] + (joined ? step : s.durUs + 50_000L);
+        }
+        return at;
+    }
+
     /** Склеивает сегменты, оставляя окно [startUs, endUs] времени звонка (с ближайшего ключевого кадра). */
-    private static void concat(List<Segment> segs, long startUs, long endUs, File out) throws Exception {
+    private static void concat(List<Segment> segs, long[] at0, long startUs, long endUs, File out) throws Exception {
         long cutUs = Math.max(0, startUs);
 
         MediaMuxer mux = null;
         int vt = -1, at = -1;
         ByteBuffer buf = ByteBuffer.allocateDirect(4 * 1024 * 1024);
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
-        long offset = 0;
-        long base = -1;
+        long base = -1, lastV = -1, lastA = -1;
         int written = 0;
         try {
-            for (Segment s : segs) {
-                if (offset > endUs) break;                 // дальше — уже за концом окна
-                if (offset + s.durUs < cutUs) {
-                    offset += s.durUs + 50_000L;
-                    continue;
-                }
+            for (int k = 0; k < segs.size(); k++) {
+                Segment s = segs.get(k);
+                if (at0[k] > endUs) break;                 // дальше — уже за концом окна
+                if (at0[k + 1] < cutUs) continue;
                 MediaExtractor ex = new MediaExtractor();
                 try {
                     ex.setDataSource(s.file.getAbsolutePath());
@@ -951,32 +972,32 @@ final class DcrRecorderEngine {
                     }
                     ex.selectTrack(vi);
                     ex.selectTrack(ai);
-                    long segMax = 0;
+                    long firstV = -1, firstA = -1;
                     while (true) {
                         buf.clear();
                         int size = ex.readSampleData(buf, 0);
                         if (size < 0) break;
-                        int ti = ex.getSampleTrackIndex();
+                        boolean isV = ex.getSampleTrackIndex() == vi;
+                        boolean sync = (ex.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
                         long t = ex.getSampleTime();
-                        int fl = ex.getSampleFlags();
-                        boolean isV = ti == vi;
-                        boolean sync = (fl & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
-                        if (t > segMax) segMax = t;
-                        long g = t + offset;
+                        // меткам файла верим только относительно первого кадра дорожки, начало — своё
+                        if (isV && firstV < 0) firstV = t;
+                        if (!isV && firstA < 0) firstA = t;
+                        long g = at0[k] + (isV ? t - firstV : t - firstA + s.audioUs - s.videoUs);
                         if (g > endUs + 200_000L) break;    // за концом окна — на следующий сегмент
                         if (base < 0) {
                             if (g < cutUs || !isV || !sync) { ex.advance(); continue; }
                             base = g;
                         }
                         long pts = g - base;
-                        if (pts >= 0) {
+                        if (pts >= 0 && pts > (isV ? lastV : lastA)) {
                             bi.set(0, size, pts, isV && sync ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                             mux.writeSampleData(isV ? vt : at, buf, bi);
+                            if (isV) lastV = pts; else lastA = pts;
                             written++;
                         }
                         ex.advance();
                     }
-                    offset += Math.max(segMax, s.durUs) + 50_000L;
                 } finally {
                     ex.release();
                 }

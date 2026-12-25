@@ -1,8 +1,10 @@
 package com.dcr.core;
 
 /**
- * Войсмод в реальном времени (полный порт DCRVoiceFX.c iOS-версии, 16 голосов):
- * питч-шифтер, TD-PSOLA для «Женского», биквады, линии задержки, реверб.
+ * Войсмод в реальном времени (порт DCRVoiceFX.c iOS-версии, 23 голоса): TD-PSOLA с подстройкой
+ * под твой собственный тон, шёпот через LPC, биквады, линии задержки, реверб.
+ * Великан, Демон, Злодей, Бурундук, Ребёнок и Пришелец тоже идут через PSOLA: прежний
+ * сдвиг тона двумя линиями задержки дрожал и «булькал».
  * Используется только из одного аудио-потока (микрофон), без аллокаций в горячем пути.
  */
 public final class DcrVoiceFx {
@@ -22,7 +24,32 @@ public final class DcrVoiceFx {
     public static final int PRESET_UNDERWATER = 13;// Под водой
     public static final int PRESET_HALL = 14;      // Зал
     public static final int PRESET_VILLAIN = 15;   // Злодей
-    public static final int PRESET_COUNT = 16;
+    public static final int PRESET_GIRL = 16;      // Девушка
+    public static final int PRESET_OLD = 17;       // Дед: дрожь, хрипотца
+    public static final int PRESET_LADY = 18;      // Женщина
+    public static final int PRESET_TEEN = 19;      // Подросток
+    public static final int PRESET_MAN = 20;       // Мужчина
+    public static final int PRESET_ANNOUNCER = 21; // Диктор: низкий, с компрессией
+    public static final int PRESET_WHISPER = 22;   // Шёпот
+    public static final int PRESET_COUNT = 23;
+
+    /** Порядок в меню — как в iOS: сначала живые голоса, потом эффекты. */
+    public static final int[] ORDER = {
+            PRESET_OFF, PRESET_FEMALE, PRESET_GIRL, PRESET_LADY, PRESET_MAN, PRESET_MALE_DEEP, PRESET_TEEN,
+            PRESET_ANNOUNCER, PRESET_OLD, PRESET_KID, PRESET_WHISPER, PRESET_TELEPHONE, PRESET_GIANT, PRESET_DEMON,
+            PRESET_VILLAIN, PRESET_ROBOT, PRESET_CHIPMUNK, PRESET_ALIEN, PRESET_RADIO, PRESET_CAVE, PRESET_HALL,
+            PRESET_UNDERWATER, PRESET_BASS_BOOST};
+
+    /** Эффекты, которые шумоподавление Discord принимает за шум и вырезает. */
+    public static boolean needsRawMic(int p) {
+        switch (p) {
+            case PRESET_WHISPER: case PRESET_ROBOT: case PRESET_RADIO: case PRESET_CAVE: case PRESET_BASS_BOOST:
+            case PRESET_ALIEN: case PRESET_UNDERWATER: case PRESET_HALL: case PRESET_DEMON:
+                return true;
+            default:
+                return false;
+        }
+    }
 
     private static final int PITCH_BUF_SIZE = 4096;
     private static final int PITCH_MASK = PITCH_BUF_SIZE - 1;
@@ -68,6 +95,14 @@ public final class DcrVoiceFx {
             set(nb0 / a0, nb1 / a0, nb2 / a0, na1 / a0, na2 / a0);
         }
 
+        void peak(double sr, double freq, double gainDb, double q) {
+            double A = Math.pow(10.0, gainDb / 40.0);
+            double w0 = 2.0 * Math.PI * freq / sr;
+            double c = Math.cos(w0), alpha = Math.sin(w0) / (2.0 * q);
+            double a0 = 1.0 + alpha / A;
+            set((1.0 + alpha * A) / a0, -2.0 * c / a0, (1.0 - alpha * A) / a0, -2.0 * c / a0, (1.0 - alpha / A) / a0);
+        }
+
         void highPass(double sr, double freq, double q) {
             double w0 = 2.0 * Math.PI * freq / sr;
             double c = Math.cos(w0), s = Math.sin(w0);
@@ -102,6 +137,8 @@ public final class DcrVoiceFx {
 
     /** TD-PSOLA: двигает тон, сохраняя форманты (голос звучит как другой человек). */
     private static final class Psola {
+        /** Анализ опережает синтез: начало слога не проскакивает своим голосом. */
+        static final double LOOKAHEAD = 0.012;
         static final int BUF = 8192, MASK = BUF - 1;
         static final int DEC = 2048, DMASK = DEC - 1;
         final float[] in = new float[BUF];
@@ -110,8 +147,8 @@ public final class DcrVoiceFx {
         final float[] nc = new float[1002];
         long inN, decN;
         double synNext, anaMark;
-        float period, voiced, lp1, lp2;
-        int hopCount, delay;
+        float period, voiced, lp1, lp2, f0Avg, jitter, shimmer;
+        int hopCount, delay, rng;
 
         void reset(double sr) {
             java.util.Arrays.fill(in, 0f);
@@ -120,7 +157,8 @@ public final class DcrVoiceFx {
             inN = 0; decN = 0;
             synNext = 0; anaMark = 0;
             voiced = 0; lp1 = 0; lp2 = 0; hopCount = 0;
-            delay = (int) (sr * 0.036);
+            delay = (int) (sr * (0.036 + LOOKAHEAD));
+            f0Avg = 0; jitter = 0; shimmer = 0; rng = 0x2545F491;
             period = (float) (sr / 140.0);
         }
 
@@ -177,7 +215,8 @@ public final class DcrVoiceFx {
                 }
             }
             boolean isVoiced = pick > 0 && best > 0.55f;
-            voiced = 0.55f * voiced + 0.45f * (isVoiced ? 1f : 0f);
+            if (isVoiced && voiced < 0.6f) voiced = 0.6f;       // быстро включается, медленно отпускает
+            else voiced = 0.55f * voiced + 0.45f * (isVoiced ? 1f : 0f);
             if (!isVoiced) return;
             float a = nc[pick - 1], b = nc[pick], c = nc[pick + 1];
             float den = a - 2f * b + c;
@@ -187,6 +226,14 @@ public final class DcrVoiceFx {
             float T = (pick + off) * 4f;
             float rel = Math.abs(T - period) / period;
             period = rel < 0.25f ? 0.6f * period + 0.4f * T : T;
+            // обычный тон говорящего (память ~2 c): любой голос приходит к одной цели
+            float f0 = (float) (sr / period);
+            if (voiced > 0.6f && f0 > 70f && f0 < 400f) f0Avg = f0Avg <= 0f ? f0 : f0Avg + 0.004f * (f0 - f0Avg);
+        }
+
+        private float rnd() {
+            rng = xorshift(rng);
+            return ((rng & 0xFFFF) / 32768f) - 1f;
         }
 
         float step(double sr, float x, float ratio, float formant) {
@@ -213,7 +260,7 @@ public final class DcrVoiceFx {
                 if (T < tmin) T = tmin;
                 if (T > tmax) T = tmax;
                 double s = synNext;
-                if ((double) k < s + 1.5 * T + 2.0) break;
+                if ((double) k < s + 1.5 * T + 2.0 + LOOKAHEAD * sr) break;
                 boolean v = voiced > 0.5f;
                 if (!v) T = (float) (sr * 0.006);
                 if (v) {
@@ -224,15 +271,18 @@ public final class DcrVoiceFx {
                     anaMark = s;
                 }
                 float f = v ? formant : 1f;
-                float g = v ? f / ratio : 1f;
+                // при повышении тона окно короче: иначе под новым голосом слышен старый
+                float W = v && ratio > 1f ? T / (float) Math.sqrt(ratio) : T;
+                float g = v ? f * T / (W * ratio) : 1f;
+                if (v && shimmer > 0f) g *= 1f + shimmer * rnd();
                 double a = anaMark;
-                double h = (double) T / f;
+                double h = (double) W / f;
                 long u0 = (long) Math.ceil(s - h), u1 = (long) Math.floor(s + h);
                 for (long u = u0; u <= u1; u++) {
                     if (u < 0) continue;
                     double din = (u - s) * f;
-                    if (din <= -T || din >= T) continue;
-                    float w = 0.5f * (1f + (float) Math.cos(Math.PI * din / T));
+                    if (din <= -W || din >= W) continue;
+                    float w = 0.5f * (1f + (float) Math.cos(Math.PI * din / W));
                     double pos = a + din;
                     if (pos < 0.0 || pos >= (double) (k + 1) - 1.0 || pos < (double) (k + 1) - BUF + 2.0) continue;
                     long i0 = (long) pos;
@@ -240,7 +290,9 @@ public final class DcrVoiceFx {
                     float val = in[(int) (i0 & MASK)] * (1f - fr) + in[(int) ((i0 + 1) & MASK)] * fr;
                     out[(int) (u & MASK)] += g * w * val;
                 }
-                synNext = s + (v ? (double) T / ratio : (double) T);
+                double st = v ? (double) T / ratio : (double) T;
+                if (v && jitter > 0f) st *= 1.0 + jitter * rnd();
+                synNext = s + st;
             }
 
             float y = 0f;
@@ -252,6 +304,74 @@ public final class DcrVoiceFx {
             return y;
         }
     }
+
+    /** Огибающая голоса (LPC): возбуждаем её шумом вместо связок — получается шёпот. */
+    private static final class Lpc {
+        static final int ORDER = 28, WIN = 1024;
+        final float[] hist = new float[WIN], w = new float[WIN];
+        final float[] kCur = new float[ORDER + 1], kTgt = new float[ORDER + 1], bp = new float[ORDER + 1];
+        final double[] r = new double[ORDER + 1], a = new double[ORDER + 1], tmp = new double[ORDER + 1];
+        int pos, since;
+        float gCur, gTgt, emphIn, emphOut;
+
+        void reset() {
+            for (float[] x : new float[][]{hist, kCur, kTgt, bp}) java.util.Arrays.fill(x, 0f);
+            pos = 0; since = 0; gCur = 0; gTgt = 0; emphIn = 0; emphOut = 0;
+        }
+
+        void analyze(double sr, int order) {
+            int N = Math.max(64, Math.min(WIN, (int) (sr * 0.02)));
+            float wsum = 0;
+            for (int i = 0; i < N; i++) {
+                float h = 0.5f - 0.5f * (float) Math.cos(TWO_PI * (i + 0.5f) / N);
+                w[i] = h * hist[(pos + WIN - N + i) % WIN];
+                wsum += h * h;
+            }
+            for (int k = 0; k <= order; k++) {
+                double acc = 0;
+                for (int i = k; i < N; i++) acc += (double) w[i] * w[i - k];
+                double lag = 2.0 * Math.PI * 60.0 * k / sr;
+                r[k] = acc * Math.exp(-0.5 * lag * lag);
+            }
+            if (r[0] < 1e-9 * N) {
+                java.util.Arrays.fill(kTgt, 0f);
+                gTgt = 0;
+                return;
+            }
+            r[0] *= 1.0001;
+            java.util.Arrays.fill(a, 0);
+            double E = r[0];
+            for (int i = 1; i <= order; i++) {
+                double acc = r[i];
+                for (int j = 1; j < i; j++) acc += a[j] * r[i - j];
+                double k = Math.max(-0.995, Math.min(0.995, -acc / E));
+                for (int j = 1; j < i; j++) tmp[j] = a[j] + k * a[i - j];
+                System.arraycopy(tmp, 1, a, 1, i - 1);
+                a[i] = k;
+                E *= 1.0 - k * k;
+                kTgt[i] = (float) k;
+            }
+            gTgt = (float) Math.sqrt(E / Math.max(wsum, 1e-6f));
+        }
+    }
+
+    private static int xorshift(int x) {
+        x ^= x << 13;
+        x ^= x >>> 17;
+        x ^= x << 5;
+        return x;
+    }
+
+    private static volatile float femSemitones = 0f, femTimbre = 1f;
+
+    /** Подстройка женских голосов: тон в полутонах (-8..8) и тембр (0.85..1.25). */
+    public static void setFemaleTuning(float semitones, float timbre) {
+        femSemitones = Math.max(-8f, Math.min(8f, semitones));
+        femTimbre = Math.max(0.85f, Math.min(1.25f, timbre));
+    }
+
+    private final Lpc lpc = new Lpc();
+    private float ratioCur, env, nzPrev, nzLp, tremDepth, nzBp1, nzBp2, compEnv, duck = 1f;
 
     private final float[] pitchBuf = new float[PITCH_BUF_SIZE];
     private int pitchWrite;
@@ -288,8 +408,13 @@ public final class DcrVoiceFx {
         eq3.z1 = eq3.z2 = 0f;
         oscPhase = 0f;
         oscPhase2 = 0f;
+        ratioCur = 0; env = 0; nzPrev = 0; nzLp = 0; tremDepth = 0; nzBp1 = 0; nzBp2 = 0; compEnv = 0;
+        lpc.reset();
         psola.reset(sampleRate);
     }
+
+    /** true — после саундпада голос ещё возвращается к полной громкости. */
+    public boolean settling() { return duck < 0.999f; }
 
     public void configure(int preset, double sr) {
         if (Double.isNaN(sr) || sr < 8000.0 || sr > 192000.0) sr = DcrPcm.TARGET_SAMPLE_RATE;
@@ -316,13 +441,47 @@ public final class DcrVoiceFx {
                 eq2.lowPass(sr, 3100.0, 0.8);
                 break;
             case PRESET_FEMALE:
-                eq1.highPass(sr, 165.0, 0.707);
-                eq2.lowShelf(sr, 320.0, -2.5);
-                eq3.highShelf(sr, 3800.0, 3.5);
+                eq1.highPass(sr, 100.0, 0.707);
+                eq2.peak(sr, 230.0, 4.0, 0.9);
+                eq3.highShelf(sr, 3000.0, -3.0);
+                break;
+            case PRESET_GIRL:
+                eq1.highPass(sr, 120.0, 0.707);
+                eq2.peak(sr, 265.0, 3.5, 0.9);
+                eq3.highShelf(sr, 3400.0, -2.0);
+                break;
+            case PRESET_LADY:
+                eq1.highPass(sr, 90.0, 0.707);
+                eq2.peak(sr, 200.0, 3.0, 0.9);
+                eq3.highShelf(sr, 3000.0, -3.5);
+                break;
+            case PRESET_TEEN:
+                eq1.highPass(sr, 110.0, 0.707);
+                eq2.lowShelf(sr, 220.0, -2.0);
+                eq3.highShelf(sr, 4500.0, -1.0);
+                break;
+            case PRESET_MAN:
+                eq1.highPass(sr, 70.0, 0.707);
+                eq2.lowShelf(sr, 160.0, 2.5);
+                eq3.highShelf(sr, 5000.0, -1.5);
+                break;
+            case PRESET_ANNOUNCER:
+                eq1.highPass(sr, 60.0, 0.707);
+                eq2.lowShelf(sr, 140.0, 6.0);
+                eq3.peak(sr, 3200.0, 2.5, 1.0);
+                break;
+            case PRESET_WHISPER:
+                eq1.highPass(sr, 350.0, 0.707);
+                eq2.highShelf(sr, 6500.0, -2.0);
+                break;
+            case PRESET_OLD:
+                eq1.highPass(sr, 130.0, 0.707);
+                eq2.lowShelf(sr, 300.0, -3.0);
+                eq3.lowPass(sr, 4600.0, 0.707);
                 break;
             case PRESET_MALE_DEEP:
-                eq1.lowShelf(sr, 160.0, 5.0);
-                eq2.lowPass(sr, 6000.0, 0.707);
+                eq1.lowShelf(sr, 160.0, 4.0);
+                eq2.lowPass(sr, 6500.0, 0.707);
                 break;
             case PRESET_KID:
                 eq1.highPass(sr, 230.0, 0.707);
@@ -389,12 +548,8 @@ public final class DcrVoiceFx {
     }
 
     private float noise() {
-        int x = rngState;
-        x ^= x << 13;
-        x ^= x >>> 17;
-        x ^= x << 5;
-        rngState = x;
-        return ((x & 0xFFFF) / 32768f) - 1f;
+        rngState = xorshift(rngState);
+        return ((rngState & 0xFFFF) / 32768f) - 1f;
     }
 
     private static float tanh(float x) {
@@ -411,6 +566,96 @@ public final class DcrVoiceFx {
         return phase;
     }
 
+    /** Во сколько раз сдвинуть тон, чтобы обычный тон говорящего попал в targetHz. */
+    private float psolaRatio(float targetHz, float fallback, float lo, float hi) {
+        float want = psola.f0Avg > 0f ? targetHz / psola.f0Avg : fallback;
+        want = Math.max(lo, Math.min(hi, want));
+        if (ratioCur <= 0f) ratioCur = want;
+        else ratioCur += 0.08f * (want - ratioCur);
+        return ratioCur;
+    }
+
+    /** Дыхание в полосе ~2,5–7 кГц: белый шум звучал бы шипением. */
+    private float breath(float aHi, float aLo) {
+        nzBp1 += aHi * (noise() - nzBp1);
+        nzBp2 += aLo * (nzBp1 - nzBp2);
+        return 2.2f * (nzBp1 - nzBp2);
+    }
+
+    private float onePole(double fc) {
+        return (float) Math.min(1.0, 1.0 - Math.exp(-2.0 * Math.PI * fc / sampleRate));
+    }
+
+    private static float softClip(float y, float knee) {
+        float m = Math.abs(y);
+        if (m <= knee) return y;
+        float c = knee + (1f - knee) * tanh((m - knee) / (1f - knee));
+        return y < 0f ? -c : c;
+    }
+
+    /** Отклонение текущего тона от обычного (интонация), 0 — неизвестно. */
+    private float intonation() {
+        if (psola.voiced <= 0.5f || psola.f0Avg <= 0f || psola.period <= 0f) return 0f;
+        float inst = (float) (sampleRate / psola.period) / psola.f0Avg;
+        return inst > 0.6f && inst < 1.6f ? inst : 0f;
+    }
+
+    /** Живой другой человек, а не эффект: тон к цели, форманты меньше тона, своя интонация, немного дыхания. */
+    private void natural(float[] s, int n, float target, float lo, float hi, float fExp, float fMul, float fLo, float fHi,
+                         float inton, float breath, boolean compress, float drive) {
+        float ratio = psolaRatio(target, 1f, lo, hi);
+        float formant = Math.max(fLo, Math.min(fHi, (float) Math.pow(ratio, fExp) * fMul));
+        float inst = intonation();
+        if (inton != 0f && inst > 0f) {
+            ratio = Math.max(lo * 0.9f, Math.min(hi * 1.1f, ratio * (float) Math.pow(inst, inton)));
+        }
+        float aHi = onePole(7000.0), aLo = onePole(2500.0);
+        for (int i = 0; i < n; i++) {
+            float y = eq3.step(eq2.step(eq1.step(psola.step(sampleRate, s[i], ratio, formant))));
+            float a = Math.abs(y);
+            env += (a > env ? 0.02f : 0.0015f) * (a - env);
+            if (breath > 0f) y += breath * env * breath(aHi, aLo);
+            if (compress) {
+                float c = Math.abs(y);
+                compEnv += (c > compEnv ? 0.01f : 0.0004f) * (c - compEnv);
+                if (compEnv > 0.10f) y *= (float) Math.pow(0.10f / compEnv, 0.6f);
+            }
+            s[i] = clamp(softClip(y * drive, 0.8f));
+        }
+    }
+
+    private void whisper(float[] s, int n) {
+        Lpc l = lpc;
+        int order = Math.min(Lpc.ORDER, 4 + (int) (sampleRate / 2000.0));
+        int hop = (int) (sampleRate * 0.005);
+        final float emph = 0.92f;
+        for (int i = 0; i < n; i++) {
+            float x = s[i];
+            l.hist[l.pos] = x - emph * l.emphIn;
+            l.emphIn = x;
+            l.pos = (l.pos + 1) % Lpc.WIN;
+            if (++l.since >= hop) {
+                l.since = 0;
+                l.analyze(sampleRate, order);
+            }
+            l.gCur += 0.01f * (l.gTgt - l.gCur);
+            float f = 1.73f * noise() * l.gCur;
+            for (int k = order; k >= 1; k--) {
+                l.kCur[k] += 0.02f * (l.kTgt[k] - l.kCur[k]);
+                float kk = l.kCur[k];
+                f -= kk * l.bp[k - 1];
+                l.bp[k] = kk * f + l.bp[k - 1];
+            }
+            if (Float.isNaN(f) || Float.isInfinite(f)) {
+                java.util.Arrays.fill(l.bp, 0f);
+                f = 0f;
+            }
+            l.bp[0] = f;
+            l.emphOut = clamp(f + emph * l.emphOut);
+            s[i] = clamp(softClip(eq2.step(eq1.step(l.emphOut)) * 1.1f, 0.8f));
+        }
+    }
+
     public void processMono(float[] s, int n) {
         if (s == null || n <= 0 || activePreset == PRESET_OFF) return;
         final float sr = (float) sampleRate;
@@ -418,7 +663,7 @@ public final class DcrVoiceFx {
             case PRESET_GIANT: {
                 int dTap = (int) (sr * 0.085f);
                 for (int i = 0; i < n; i++) {
-                    float p = pitchStep(s[i], 0.62f);
+                    float p = psola.step(sampleRate, s[i], 0.62f, 0.76f);
                     float eq = eq2.step(eq1.step(p));
                     float delayed = delayRead(dTap);
                     lpState = 0.65f * lpState + 0.35f * delayed;
@@ -430,7 +675,7 @@ public final class DcrVoiceFx {
             case PRESET_DEMON: {
                 float inc = TWO_PI * 30f / sr;
                 for (int i = 0; i < n; i++) {
-                    float eq = eq1.step(pitchStep(s[i], 0.72f));
+                    float eq = eq1.step(psola.step(sampleRate, s[i], 0.70f, 0.82f));
                     float mod = 0.72f + 0.28f * (float) Math.sin(oscPhase);
                     oscPhase = advance(oscPhase, inc);
                     s[i] = clamp(tanh(eq * mod * 1.6f));
@@ -438,7 +683,7 @@ public final class DcrVoiceFx {
                 break;
             }
             case PRESET_CHIPMUNK:
-                for (int i = 0; i < n; i++) s[i] = clamp(pitchStep(s[i], 1.55f) * 1.15f);
+                for (int i = 0; i < n; i++) s[i] = clamp(softClip(psola.step(sampleRate, s[i], 1.75f, 1.50f) * 1.15f, 0.8f));
                 break;
             case PRESET_ROBOT: {
                 float inc = TWO_PI * 115f / sr;
@@ -476,26 +721,75 @@ public final class DcrVoiceFx {
                 }
                 break;
             case PRESET_FEMALE:
+            case PRESET_GIRL: {
+                boolean girl = activePreset == PRESET_GIRL;
+                float tune = (float) Math.pow(2.0, femSemitones / 12.0);
+                float ratio = psolaRatio((girl ? 245f : 205f) * tune, 1.65f, 1.15f, girl ? 2.5f : 2.2f);
+                float inst = intonation();
+                if (inst > 0f) {
+                    ratio = Math.max(1.1f, Math.min(2.7f, ratio * (float) Math.pow(inst, girl ? 0.45f : 0.35f)));
+                }
+                float formant = (girl ? 1.24f : 1.17f) * femTimbre;
+                float br = girl ? 0.03f : 0.025f;
+                float aHi = onePole(7000.0), aLo = onePole(2500.0);
                 for (int i = 0; i < n; i++) {
-                    float p = psola.step(sampleRate, s[i], 1.65f, 1.18f);
-                    float y = eq3.step(eq2.step(eq1.step(p))) * 1.15f;
+                    float y = eq3.step(eq2.step(eq1.step(psola.step(sampleRate, s[i], ratio, formant))));
                     float a = Math.abs(y);
-                    if (a > 0.8f) {
-                        float c = 0.8f + 0.2f * tanh((a - 0.8f) / 0.2f);
-                        y = y < 0f ? -c : c;
-                    }
-                    s[i] = clamp(y);
+                    env += (a > env ? 0.02f : 0.0015f) * (a - env);
+                    s[i] = clamp(softClip(y * 1.15f + br * env * breath(aHi, aLo), 0.8f));
                 }
                 break;
-            case PRESET_MALE_DEEP:
+            }
+            case PRESET_OLD: {
+                psola.jitter = 0.03f;
+                psola.shimmer = 0.22f;
+                float base = psolaRatio(112f, 1f, 0.78f, 1.12f);
+                float w = TWO_PI * 5.4f / sr;
                 for (int i = 0; i < n; i++) {
-                    float y = eq2.step(eq1.step(pitchStep(s[i], 0.80f)));
-                    s[i] = clamp(tanh(y * 1.15f));
+                    if ((i & 63) == 0) tremDepth += 0.05f * (0.5f + 0.5f * noise() - tremDepth);
+                    oscPhase = advance(oscPhase, w);
+                    float tr = (float) Math.sin(oscPhase);
+                    float d = 0.5f + tremDepth;
+                    float y = eq3.step(eq2.step(eq1.step(
+                            psola.step(sampleRate, s[i], base * (1f + 0.028f * d * tr), 0.93f))));
+                    y *= 1f + 0.14f * d * tr;
+                    float a = Math.abs(y);
+                    env += (a > env ? 0.02f : 0.0015f) * (a - env);
+                    nzLp += 0.45f * (noise() - nzLp);
+                    float band = nzLp - nzPrev;
+                    nzPrev = nzLp;
+                    s[i] = clamp(tanh((y * 1.2f + 0.16f * env * band) * 1.25f) * 0.9f);
                 }
                 break;
+            }
+            case PRESET_LADY:
+                natural(s, n, 185f * (float) Math.pow(2.0, femSemitones / 12.0), 0.85f, 2.0f, 0.28f, femTimbre,
+                        1.0f, 1.16f, 0.30f, 0.028f, false, 1.12f);
+                break;
+            case PRESET_TEEN:
+                natural(s, n, 160f, 0.75f, 1.7f, 0.30f, 1.03f, 0.95f, 1.12f, 0.15f, 0.012f, false, 1.1f);
+                break;
+            case PRESET_MAN:
+                natural(s, n, 112f, 0.5f, 1.1f, 0.30f, 0.97f, 0.84f, 1.0f, -0.10f, 0f, false, 1.1f);
+                break;
+            case PRESET_ANNOUNCER:
+                natural(s, n, 95f, 0.45f, 1.0f, 0.30f, 0.96f, 0.80f, 0.97f, 0.10f, 0f, true, 1.8f);
+                break;
+            case PRESET_WHISPER:
+                whisper(s, n);
+                break;
+            case PRESET_MALE_DEEP: {
+                float ratio = psolaRatio(88f, 0.78f, 0.55f, 0.95f);
+                for (int i = 0; i < n; i++) {
+                    float y = eq2.step(eq1.step(psola.step(sampleRate, s[i], ratio, 0.90f)));
+                    s[i] = clamp(tanh(y * 1.2f));
+                }
+                break;
+            }
             case PRESET_KID:
+                float kid = psolaRatio(290f, 1.7f, 1.2f, 2.6f);
                 for (int i = 0; i < n; i++) {
-                    float y = eq2.step(eq1.step(pitchStep(s[i], 1.45f)));
+                    float y = eq2.step(eq1.step(psola.step(sampleRate, s[i], kid, 1.30f)));
                     s[i] = clamp(y * 1.15f);
                 }
                 break;
@@ -504,7 +798,7 @@ public final class DcrVoiceFx {
                 for (int i = 0; i < n; i++) {
                     float ratio = 1.15f + 0.06f * (float) Math.sin(oscPhase);
                     oscPhase = advance(oscPhase, vibInc);
-                    float p = pitchStep(s[i], ratio);
+                    float p = psola.step(sampleRate, s[i], ratio, 1.18f);
                     float ring = p * (float) Math.sin(oscPhase2);
                     oscPhase2 = advance(oscPhase2, ringInc);
                     s[i] = clamp(eq1.step(0.65f * p + 0.45f * ring) * 1.2f);
@@ -541,8 +835,9 @@ public final class DcrVoiceFx {
                 break;
             }
             case PRESET_VILLAIN:
+                float villain = psolaRatio(78f, 0.68f, 0.5f, 0.9f);
                 for (int i = 0; i < n; i++) {
-                    float y = eq2.step(eq1.step(pitchStep(s[i], 0.70f)));
+                    float y = eq2.step(eq1.step(psola.step(sampleRate, s[i], villain, 0.84f)));
                     s[i] = clamp(tanh(y * 1.9f) * 0.9f);
                 }
                 break;
@@ -563,7 +858,7 @@ public final class DcrVoiceFx {
         if (buf == null || frames <= 0 || channels <= 0 || buf.length < frames * channels) return;
         boolean hasFx = applyFx && activePreset != PRESET_OFF;
         boolean hasSp = soundpad != null && soundpadFrames > 0;
-        if (!hasFx && !hasSp) return;
+        if (!hasFx && !hasSp && duck >= 0.999f) return;
 
         if (mono.length < frames) mono = new float[frames];
         float[] m = mono;
@@ -571,18 +866,15 @@ public final class DcrVoiceFx {
 
         if (hasFx) processMono(m, frames);
 
-        if (hasSp) {
-            int n = Math.min(frames, soundpadFrames);
-            for (int i = 0; i < n; i++) {
-                float sp = soundpad[i] * soundpadGain;
-                float mix = soundpadReplace ? sp : (m[i] * 0.55f + sp);
-                float a = Math.abs(mix);
-                if (a > 0.85f) {
-                    float y = 0.85f + 0.15f * tanh((a - 0.85f) / 0.15f);
-                    mix = mix < 0f ? -y : y;
-                }
-                m[i] = clamp(mix);
+        if (hasSp || duck < 0.999f) {
+            // голос приглушается под звуком плавно (~15 мс): резкий скачок громкости щёлкает
+            float k = onePole(12.0);
+            for (int i = 0; i < frames; i++) {
+                boolean on = hasSp && i < soundpadFrames;
+                duck += k * ((on ? (soundpadReplace ? 0f : 0.55f) : 1f) - duck);
+                m[i] = clamp(softClip(m[i] * duck + (on ? soundpad[i] * soundpadGain : 0f), 0.85f));
             }
+            if (!hasSp && duck > 0.995f) duck = 1f;
         }
 
         for (int i = 0; i < frames; i++) {
@@ -620,6 +912,13 @@ public final class DcrVoiceFx {
             case PRESET_UNDERWATER: return "Под водой";
             case PRESET_HALL:       return "Зал";
             case PRESET_VILLAIN:    return "Злодей";
+            case PRESET_GIRL:       return "Девушка";
+            case PRESET_OLD:        return "Дед";
+            case PRESET_LADY:       return "Женщина";
+            case PRESET_TEEN:       return "Подросток";
+            case PRESET_MAN:        return "Мужчина";
+            case PRESET_ANNOUNCER:  return "Диктор";
+            case PRESET_WHISPER:    return "Шёпот";
             default:                return "Обычный";
         }
     }

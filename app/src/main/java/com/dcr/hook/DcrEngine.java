@@ -2,10 +2,20 @@ package com.dcr.hook;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.dcr.core.DcrVoiceFx;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -33,6 +43,7 @@ final class DcrEngine {
     static void install(ClassLoader cl) {
         if (!DcrSelfTest.flag("nojava")) installAudio(cl);
         installEngineWatch(cl);
+        installProcessing(cl);
         installClient(cl);
         DcrLog.i("движок: звук " + audioHooks + ", клиент " + clientHooks);
     }
@@ -96,6 +107,139 @@ final class DcrEngine {
             }
         } catch (Throwable t) {
             DcrLog.e("движок: слой звука", t);
+        }
+    }
+
+    /* ------------------------------ обработка голоса ------------------------------ */
+
+    /**
+     * Шумоподавление Discord (Krisp и др.) считает музыку, шёпот и эхо шумом и вырезает их.
+     * Пока играет звук или включён такой голос, просим движок не обрабатывать микрофон,
+     * потом возвращаем ровно то, что просил Discord. Настройки пользователя не меняются.
+     */
+    private static final String[] NOISE_KEYS = {"noiseCancellation", "noiseSuppression", "automaticGainControl"};
+    private static final int NORMAL = 0, EFFECT = 1, SOUND = 2;
+    /** Чего хочет сам Discord: только перечисленные ключи; остальное (в том числе шифрование) не храним. */
+    private static final Map<Object, JSONObject> wanted = new WeakHashMap<>();
+    private static final ThreadLocal<Boolean> own = new ThreadLocal<>();
+    private static volatile int rawMode = NORMAL;
+    private static volatile Handler engineThread;
+    private static volatile int processingHooks, processingCalls;
+
+    private static void installProcessing(ClassLoader cl) {
+        for (String n : new String[]{"NativeEngine", "NativeConnection"}) {
+            try {
+                Class<?> c = Class.forName("com.discord.native.engine." + n, false, cl);
+                XposedBridge.hookMethod(c.getDeclaredMethod("setTransportOptions", String.class), new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (own.get() == null && p.args[0] != null) onTransportOptions(p);
+                    }
+                });
+                processingHooks++;
+                for (Method m : c.getDeclaredMethods()) {
+                    if (!m.getName().equals("dispose") || m.getParameterTypes().length != 0) continue;
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            synchronized (wanted) { wanted.remove(p.thisObject); }
+                        }
+                    });
+                }
+            } catch (Throwable t) {
+                DcrLog.e("движок: обработка " + n, t);
+            }
+        }
+    }
+
+    private static void onTransportOptions(XC_MethodHook.MethodHookParam p) {
+        try {
+            Looper l = Looper.myLooper();
+            if (l != null && (engineThread == null || engineThread.getLooper() != l)) engineThread = new Handler(l);
+            JSONObject o = new JSONObject((String) p.args[0]);
+            boolean changed;
+            synchronized (wanted) {
+                JSONObject w = wanted.get(p.thisObject);
+                if (w == null) wanted.put(p.thisObject, w = new JSONObject());
+                for (String k : NOISE_KEYS) if (o.has(k)) w.put(k, o.get(k));
+                JSONObject v = o.optJSONObject("inputModeOptions");
+                if (v != null) w.put("inputModeOptions", new JSONObject(v.toString()));
+                changed = override(o, rawMode);
+            }
+            processingCalls++;
+            if (changed) p.args[0] = o.toString();
+        } catch (Throwable t) {
+            DcrLog.i("движок: параметры не разобраны (" + t.getClass().getSimpleName() + ")"); // без содержимого
+        }
+    }
+
+    /** Заменяет в o только те ключи, которые там уже есть. */
+    private static boolean override(JSONObject o, int mode) throws JSONException {
+        if (mode == NORMAL) return false;
+        boolean changed = false;
+        for (String k : NOISE_KEYS) {
+            if (!o.has(k)) continue;
+            o.put(k, o.get(k) instanceof Boolean ? (Object) false : (Object) 0);
+            changed = true;
+        }
+        JSONObject v = o.optJSONObject("inputModeOptions");
+        if (v == null) return changed;
+        if (v.has("vadUseKrisp")) {
+            v.put("vadUseKrisp", false);
+            changed = true;
+        }
+        if (mode == SOUND && v.has("vadThreshold")) {          // звук не должен зависеть от порога активации
+            v.put("vadThreshold", -100);
+            if (v.has("vadAutoThreshold")) {
+                v.put("vadAutoThreshold", v.get("vadAutoThreshold") instanceof Boolean ? (Object) false : (Object) (-1));
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    /** Пересмотреть режим: включился или закончился звук, сменился голос. */
+    static void refreshProcessing(long delayMs) {
+        if (processingHooks == 0) return;
+        Handler h = engineThread;
+        if (h == null || !h.getLooper().getThread().isAlive()) h = new Handler(Looper.getMainLooper());
+        h.postDelayed(DcrEngine::applyProcessing, delayMs);
+    }
+
+    private static void applyProcessing() {
+        int mode = DcrAudioHook.isSoundpadPlaying() ? SOUND
+                : DcrVoiceFx.needsRawMic(DcrAudioHook.getVoiceFxPreset()) ? EFFECT : NORMAL;
+        if (mode == rawMode) return;
+        Map<Object, String> todo = new IdentityHashMap<>();
+        synchronized (wanted) {
+            rawMode = mode;
+            for (Map.Entry<Object, JSONObject> e : wanted.entrySet()) {
+                try {
+                    JSONObject o = new JSONObject(e.getValue().toString());
+                    override(o, mode);
+                    if (e.getKey() != null && o.length() > 0) todo.put(e.getKey(), o.toString());
+                } catch (JSONException ignored) {
+                    // этот объект останется как есть
+                }
+            }
+        }
+        own.set(true);
+        try {
+            for (Map.Entry<Object, String> e : todo.entrySet()) {
+                e.getKey().getClass().getMethod("setTransportOptions", String.class).invoke(e.getKey(), e.getValue());
+            }
+            DcrLog.i("шумоподавление Discord: " + (mode == NORMAL ? "как в настройках" : "на паузе") + " (" + todo.size() + ")");
+        } catch (Throwable t) {
+            DcrLog.e("движок: обработка", t);
+        } finally {
+            own.remove();
+        }
+    }
+
+    /** Для самопроверки. */
+    static String processingState() {
+        synchronized (wanted) {
+            return "hooks=" + processingHooks + " calls=" + processingCalls + " mode=" + rawMode + " objects=" + wanted.size();
         }
     }
 

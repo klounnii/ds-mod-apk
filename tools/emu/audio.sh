@@ -24,7 +24,7 @@ X
   fi
   adb shell am start -W -n $P/com.discord.main.MainDefault | tail -4
   shot=0
-  for i in $(seq 50); do
+  for i in $(seq 80); do
     sleep 2
     l="$(adb logcat -d -s DCRTEST:I)"
     [ $i = 5 ] && echo "экран: $(adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')"
@@ -33,6 +33,8 @@ X
   done
   adb logcat -b all -d > "$OUT/$mode.log"
   adb exec-out cat /data/data/$P/files/0recording.ogg > "$OUT/$mode.ogg"
+  R="$(adb shell "find /sdcard /data/data/$P/files /data/data/$P/cache -name 'Replay_*.mp4' 2>/dev/null" | tr -d '\r' | sort | tail -1)"
+  [ $mode = fixed ] && [ -n "$R" ] && { echo "файл отката: $R"; adb exec-out cat "$R" > "$OUT/replay.mp4"; }
   grep "DCRTEST" "$OUT/$mode.log" | cut -c1-400
   echo "--- мод"; grep -E " DCR +:" "$OUT/$mode.log" | cut -c1-240 | head -40
   echo "--- звук"; grep -iE "OpenSLES|WebRtcAudio|AudioRecord|AudioFlinger.*(record|error)|audio_layer|PhoenixLaunch" "$OUT/$mode.log" | cut -c1-220 | head -30
@@ -50,5 +52,10 @@ need "crop OK" "обрезка фото работает"
 if grep -E "wm_on_(create|resume)|am_on_" "$OUT/fixed.log" | grep -q "com.discord.nativeapp.MainActivity"; then echo "FAIL запустился новый клиент"; fail=1; else echo "OK   остался обычный клиент"; fi
 if grep -E "am_crash|am_anr" "$OUT/fixed.log" | grep -q "$P"; then echo "FAIL падение Discord"; fail=1; else echo "OK   без падений"; fi
 python3 "$(dirname "$0")/tones.py" "$OUT/fixed.ogg" || fail=1
+python3 "$(dirname "$0")/clicks.py" "$OUT/replay.mp4" || fail=1
+need "processing sound: .*mode=2 objects=[1-9]" "шумоподавление Discord на паузе, пока играет звук"
+need "processing after: .*mode=0" "и возвращается после"
+need "picture OK .*Minecraft" "иконка игры находится сама"
+need "rest ready=true status=40[0-9]" "запрос картинки доходит до Discord (без входа — отказ)"
 echo "контроль: $(grep DCRTEST "$OUT/control.log" | grep -oE "layer=.*|mic (OK|FAIL)|replay (OK|FAIL).*" | tr '\n' ';')"
 exit $fail
