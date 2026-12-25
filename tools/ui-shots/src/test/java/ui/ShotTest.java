@@ -364,10 +364,10 @@ public class ShotTest {
         call("com.dcr.hook.DcrAiUi", "show", new Class<?>[]{Activity.class}, a);
         idle(1500);
         d = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-        shootSheet(d, "22_ai_on");
         java.util.ArrayList<View> named = new java.util.ArrayList<>();
         d.getWindow().getDecorView().findViewsWithText(named, "Нежная", View.FIND_VIEWS_WITH_TEXT);
         org.junit.Assert.assertTrue("плитки голосов пустые", named.size() >= 2);   // строка состояния и сама плитка
+        shootSheet(d, "22_ai_on");
         d.dismiss();
         idle(500);
         d = openSheet(a, 1);

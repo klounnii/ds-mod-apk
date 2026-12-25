@@ -908,7 +908,7 @@ public final class DcrVoiceFx {
             }
             case PRESET_LADY:
                 natural(s, n, 185f * (float) Math.pow(2.0, femSemitones / 12.0), 0.85f, 2.0f, 0.33f, femTimbre,
-                        1.0f, 1.16f, 0.30f, 0.028f, false, 1.12f);
+                        1.11f * femTimbre, 1.18f * femTimbre, 0.30f, 0.028f, false, 1.12f);
                 break;
             case PRESET_TEEN:
                 natural(s, n, 160f, 0.75f, 1.7f, 0.30f, 1.03f, 0.95f, 1.12f, 0.15f, 0.012f, false, 1.1f);
