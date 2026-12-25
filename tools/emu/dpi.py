@@ -3,7 +3,7 @@
 
 Собирает ClientHello целиком (склеивает куски TCP). Если байты «discord» идут подряд - RST,
 иначе разбирает имя сайта и соединяет с настоящим сервером.
-Использование: dpi.py <порт> <лог> [--drop] [--upstream хост:порт]
+Использование: dpi.py <порт> <лог> [--drop] [--upstream хост:порт] [--bind адрес]
 """
 import argparse, socket, struct, threading
 
@@ -11,6 +11,7 @@ p = argparse.ArgumentParser()
 p.add_argument("port", type=int); p.add_argument("log")
 p.add_argument("--drop", action="store_true", help="не рвать, а молчать")
 p.add_argument("--upstream")
+p.add_argument("--bind", default="0.0.0.0")
 A = p.parse_args()
 lock = threading.Lock()
 
@@ -94,7 +95,7 @@ def serve(c):
         c.close()
 
 
-s = socket.create_server(("0.0.0.0", A.port), backlog=128)
+s = socket.create_server((A.bind, A.port), backlog=128)
 note("START")
 while True:
     threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
